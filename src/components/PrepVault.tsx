@@ -4,9 +4,7 @@ import {
   ArrowRight,
   Check,
   Clipboard,
-  FileImage,
   LoaderCircle,
-  LockKeyhole,
   ShieldCheck,
   Upload,
   X,
@@ -31,12 +29,6 @@ export interface PrepVaultProps {
   onRecordTelemetry: (entry: TelemetryEntry) => void
   onProceedToLive: () => void
 }
-
-const PERSONAS: { id: JudgePersona; label: string }[] = [
-  { id: 'yc_partner', label: 'YC Partner' },
-  { id: 'hackathon_judge', label: 'Hackathon Technical Judge' },
-  { id: 'faang_interviewer', label: 'FAANG Interviewer' },
-]
 
 const SAMPLE_PITCH = `Our target customers are small software teams that spend hours turning unclear product requirements into reliable code. Meet RelayDev, an AI developer-tools workspace that connects a team's backlog, repository, and design decisions in one place.
 
@@ -63,14 +55,11 @@ function wordCount(text: string): number {
 }
 
 function formatSpeakingTime(words: number): string {
-  if (words === 0) return '~0 sec speaking time'
+  if (words === 0) return '~0m 00s'
   const seconds = Math.round((words / 130) * 60)
-  if (seconds < 60) return `~${seconds} sec speaking time`
   const minutes = Math.floor(seconds / 60)
   const remainder = seconds % 60
-  return remainder === 0
-    ? `~${minutes} min speaking time`
-    : `~${minutes} min ${remainder} sec speaking time`
+  return `~${minutes}m ${remainder.toString().padStart(2, '0')}s`
 }
 
 function formatFileSize(bytes: number): string {
@@ -359,178 +348,118 @@ export default function PrepVault(props: PrepVaultProps) {
   }
 
   const critique = props.critiqueResult
+  const personaLabel =
+    props.persona === 'yc_partner'
+      ? 'YC Partner'
+      : props.persona === 'hackathon_judge'
+        ? 'Technical Judge'
+        : 'FAANG Interviewer'
+  const rubric =
+    props.persona === 'yc_partner'
+      ? ['Clarity', 'Hook Strength', 'Pacing', 'Jargon']
+      : props.persona === 'hackathon_judge'
+        ? ['Clarity', 'Technical Depth', 'Hook Strength', 'Jargon']
+        : ['Clarity', 'Pacing', 'Persuasion', 'Jargon']
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(420px,0.92fr)_minmax(480px,1.08fr)]">
+    <div className="grid gap-4 xl:grid-cols-[52%_48%]">
       <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 sm:p-5">
-        <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-400">
-              Private Input Studio
-            </p>
-            <h2 className="mt-1 text-lg font-semibold">Prepare your pitch</h2>
-          </div>
-          <LockKeyhole className="h-5 w-5 text-slate-500" />
-        </div>
-
-        <div className="mt-4">
-          <div className="mb-2 text-xs font-medium text-slate-300">Judge persona</div>
-          <div className="flex flex-wrap gap-2">
-            {PERSONAS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={props.persona === item.id}
-                onClick={() => props.onPersonaChange(item.id)}
-                className={`rounded-full border px-3 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
-                  props.persona === item.id
-                    ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-200'
-                    : 'border-slate-700 bg-slate-950/40 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="mt-4">
-          <div className="mb-2 text-xs font-medium text-slate-300">Inference mode</div>
-          <div
-            className={`rounded-lg border p-3 ${
-              effectiveStrictLocalOnly
-                ? 'border-amber-500/30 bg-amber-500/5'
-                : 'border-sky-500/25 bg-sky-500/5'
-            }`}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div
-                  className={`text-xs font-semibold ${
-                    effectiveStrictLocalOnly ? 'text-amber-300' : 'text-sky-300'
-                  }`}
-                >
-                  {effectiveStrictLocalOnly
-                    ? 'STRICT ON-DEVICE · ONLY_ON_DEVICE'
-                    : 'HYBRID LOCAL-FIRST · PREFER_ON_DEVICE'}
-                </div>
-                <div className="mt-1 text-[11px] text-slate-400">
-                  {effectiveStrictLocalOnly
-                    ? 'Gemini Nano 4 · No cloud fallback'
-                    : 'Nano 4 → Gemini 3.5 Flash-Lite'}
-                </div>
-                {(props.strictLocalOnly || !navigator.onLine) && (
-                  <div className="mt-1 text-[10px] font-medium text-amber-300">
-                    Globally enforced offline restriction
-                  </div>
-                )}
-              </div>
-              <ShieldCheck
-                className={`h-5 w-5 shrink-0 ${
-                  effectiveStrictLocalOnly ? 'text-amber-400' : 'text-sky-400'
-                }`}
-              />
-            </div>
-          </div>
-          <label className="mt-3 flex items-center justify-between gap-3 rounded-md border border-slate-800 px-3 py-2.5">
-            <div>
-              <div className="text-xs font-medium text-slate-200">
-                Force Local-Only ($0 Private)
-              </div>
-              <div className="mt-0.5 text-[10px] text-slate-500">
-                User preference; no cloud fallback
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={forceLocalOnly}
+        <div className="mb-4">
+          <div className="grid grid-cols-2 rounded-md border border-slate-700 p-0.5">
+            <button
+              type="button"
+              aria-pressed={!effectiveStrictLocalOnly}
+              onClick={() => setForceLocalOnly(false)}
               disabled={props.strictLocalOnly || !navigator.onLine}
-              onChange={(event) => setForceLocalOnly(event.target.checked)}
-              className="h-4 w-4 accent-emerald-400 disabled:opacity-50"
-            />
-          </label>
+              className={`h-9 rounded text-xs font-semibold ${
+                !effectiveStrictLocalOnly
+                  ? 'bg-slate-800 text-slate-100'
+                  : 'text-slate-500 hover:text-slate-200'
+              }`}
+            >
+              Hybrid Local-First
+            </button>
+            <button
+              type="button"
+              aria-pressed={effectiveStrictLocalOnly}
+              onClick={() => setForceLocalOnly(true)}
+              disabled={props.strictLocalOnly || !navigator.onLine}
+              className={`h-9 rounded text-xs font-semibold ${
+                effectiveStrictLocalOnly
+                  ? 'bg-amber-400/10 text-amber-300'
+                  : 'text-slate-500 hover:text-slate-200'
+              }`}
+            >
+              Strict Local-Only · Air-Gapped
+            </button>
+          </div>
+          <p className="mt-2 font-mono text-[9px] text-slate-500">
+            {effectiveStrictLocalOnly
+              ? 'Air-Gapped: 100% On-Device · Zero Cloud Egress'
+              : 'Route: On-Device Nano 4 → Cloud Fallback'}
+          </p>
         </div>
 
-        <div className="mt-4 flex items-center justify-between gap-3">
-          <label htmlFor="pitch-script" className="text-xs font-medium text-slate-300">
-            Pitch script / notes
-          </label>
-          <button
-            type="button"
-            onClick={() => props.onScriptChange(SAMPLE_PITCH)}
-            className="rounded-md border border-slate-700 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:border-slate-600 hover:bg-slate-800"
-          >
-            Load Sample Startup Pitch
-          </button>
-        </div>
-        <textarea
-          id="pitch-script"
-          value={props.scriptText}
-          onChange={(event) => props.onScriptChange(event.target.value)}
-          placeholder="Paste your pitch, outline, or presentation notes..."
-          className="mt-2 min-h-52 w-full resize-y rounded-lg border border-slate-700 bg-slate-950 px-3 py-3 text-sm leading-6 text-slate-100 outline-none placeholder:text-slate-600 focus:border-emerald-400/60 focus:ring-2 focus:ring-emerald-400/10"
-        />
-        <div className="mt-2 flex justify-between text-[10px] text-slate-500">
-          <span>{count} words</span>
-          <span>{formatSpeakingTime(count)}</span>
-        </div>
-
-        <div className="mt-4">
-          <div className="mb-2 text-xs font-medium text-slate-300">Pitch slide</div>
-          <div
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={handleDrop}
-            className="rounded-lg border border-dashed border-slate-700 bg-slate-950/40 p-3"
-          >
-            {slideFile && slidePreviewUrl ? (
-              <div className="flex items-center gap-3">
-                <img
-                  src={slidePreviewUrl}
-                  alt="Pitch slide preview"
-                  className="h-20 w-28 rounded border border-slate-700 object-cover"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-medium text-slate-200">
-                    {slideFile.name}
+        <div className="overflow-hidden rounded-lg border border-slate-700 bg-slate-950/40 focus-within:border-slate-500">
+          <div className="flex h-10 items-center justify-between border-b border-slate-800 px-3">
+            <label htmlFor="pitch-script" className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+              Pitch Script
+            </label>
+            <button
+              type="button"
+              onClick={() => props.onScriptChange(SAMPLE_PITCH)}
+              className="text-[11px] text-slate-500 hover:text-slate-200"
+            >
+              Load Sample Pitch
+            </button>
+          </div>
+          <textarea
+            id="pitch-script"
+            value={props.scriptText}
+            onChange={(event) => props.onScriptChange(event.target.value)}
+            placeholder="Paste your pitch, outline, or presentation notes..."
+            className="min-h-[310px] w-full resize-y bg-transparent px-5 py-5 text-[15px] leading-[1.7] text-slate-100 outline-none placeholder:text-slate-600"
+          />
+          <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-3 py-2">
+            <div className="font-mono text-[10px] text-slate-500 tabular-nums">
+              {count} words · {formatSpeakingTime(count)} @ 130 WPM
+            </div>
+            <div
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={handleDrop}
+              className="relative"
+            >
+              {slideFile && slidePreviewUrl ? (
+                <div className="flex h-10 items-center gap-2 rounded-md border border-slate-700 bg-slate-900 px-1.5">
+                  <img src={slidePreviewUrl} alt="Pitch slide preview" className="h-7 w-[50px] rounded-sm border border-slate-700 object-cover" />
+                  <div className="max-w-28">
+                    <div className="truncate text-[9px] font-medium text-slate-300">{slideFile.name}</div>
+                    <div className="text-[8px] text-slate-500">{formatFileSize(slideFile.size)}</div>
                   </div>
-                  <div className="mt-1 text-[10px] text-slate-500">
-                    {formatFileSize(slideFile.size)} · {slideFile.type}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={removeSlide}
-                    className="mt-2 flex items-center gap-1 text-[11px] font-medium text-red-300 hover:text-red-200"
-                  >
+                  <button type="button" onClick={removeSlide} aria-label="Remove slide" className="grid h-7 w-7 place-items-center rounded text-slate-500 hover:text-red-300">
                     <X className="h-3.5 w-3.5" />
-                    Remove Slide
                   </button>
                 </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex w-full items-center justify-center gap-2 rounded-md px-3 py-5 text-xs text-slate-400 hover:bg-slate-900"
-              >
-                <Upload className="h-4 w-4 text-slate-500" />
-                Drop a PNG or JPEG, or browse
-              </button>
-            )}
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/png,image/jpeg"
-              onChange={handleFileChange}
-              className="hidden"
-            />
-          </div>
-          {slideError && (
-            <div className="mt-2 flex items-start gap-2 text-[11px] text-red-300">
-              <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
-              {slideError}
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex h-9 items-center gap-2 rounded-md border border-slate-700 px-2.5 text-[10px] text-slate-400 hover:bg-slate-800"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Attach PNG / JPEG
+                </button>
+              )}
+              <input ref={fileInputRef} type="file" accept="image/png,image/jpeg" onChange={handleFileChange} className="hidden" />
             </div>
-          )}
+          </div>
         </div>
+        {slideError && (
+          <div className="mt-2 flex items-start gap-2 text-[11px] text-red-300">
+            <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" />
+            {slideError}
+          </div>
+        )}
 
         {analysisError && (
           <div
@@ -546,52 +475,34 @@ export default function PrepVault(props: PrepVaultProps) {
           type="button"
           onClick={() => void analyze()}
           disabled={isAnalyzing}
-          className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-emerald-400 px-4 text-sm font-semibold text-slate-950 hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-60"
+          className="btn-primary mt-4 flex h-11 w-full items-center justify-center gap-3 px-4 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
         >
           {isAnalyzing ? (
             <>
               <LoaderCircle className="h-4 w-4 animate-spin" />
-              Analyzing locally...
+              Analyzing...
             </>
           ) : (
             <>
               <SparkIcon />
               Analyze Script & Slide
+              <span className="rounded border border-current/20 px-1.5 py-0.5 font-mono text-[8px] tracking-wide">
+                {effectiveStrictLocalOnly ? 'NANO 4' : 'LOCAL-FIRST'}
+              </span>
             </>
           )}
         </button>
       </section>
 
       <section className="min-h-[520px] rounded-xl border border-slate-800 bg-slate-900/60 p-4 sm:p-5">
-        {!critique ? (
-          <div className="flex min-h-[470px] flex-col items-center justify-center px-4 text-center">
-            <div className="grid h-12 w-12 place-items-center rounded-lg border border-slate-700 bg-slate-950 text-slate-500">
-              <FileImage className="h-5 w-5" />
-            </div>
-            <h2 className="mt-4 text-lg font-semibold">Structured Hybrid Critique</h2>
-            <p className="mt-2 max-w-md text-sm leading-6 text-slate-400">
-              Prepare unpublished startup ideas locally. Use Gemini Nano 4 on-device
-              where available, while keeping strict local-only requests off the cloud.
-            </p>
-            <div className="mt-5 grid w-full max-w-lg gap-2 sm:grid-cols-2">
-              <div className="rounded-lg border border-amber-500/20 bg-amber-500/5 px-3 py-3 text-left">
-                <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-amber-300">
-                  Strict local-only
-                </div>
-                <div className="mt-1 text-xs text-slate-400">
-                  No cloud fallback or cloud image transfer.
-                </div>
-              </div>
-              <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 px-3 py-3 text-left">
-                <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-sky-300">
-                  Hybrid local-first
-                </div>
-                <div className="mt-1 text-xs text-slate-400">
-                  Cloud fallback may occur if local inference cannot satisfy the request.
-                </div>
-              </div>
-            </div>
-          </div>
+        {isAnalyzing ? (
+          <AnalysisSkeleton />
+        ) : !critique ? (
+          <PreFlightCard
+            personaLabel={personaLabel}
+            rubric={rubric}
+            effectiveStrictLocalOnly={effectiveStrictLocalOnly}
+          />
         ) : (
           <div>
             <ExecutionBanner
@@ -604,17 +515,7 @@ export default function PrepVault(props: PrepVaultProps) {
               <ScoreMeter label="Clarity Score" value={critique.clarityScore} />
               <ScoreMeter label="Hook Strength" value={critique.hookStrength} />
             </div>
-
-            <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/40 p-3">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                Pacing Note
-              </div>
-              <p className="mt-1 text-sm leading-6 text-slate-300">
-                {critique.pacingNote || 'No pacing note was returned.'}
-              </p>
-            </div>
-
-            <div className="mt-3 grid gap-3">
+            <div className="mt-3 grid items-start gap-3 lg:grid-cols-2">
               <CritiqueCard
                 title="Strengths"
                 items={critique.strengths}
@@ -627,63 +528,66 @@ export default function PrepVault(props: PrepVaultProps) {
                 accent="amber"
                 empty="No weaknesses were returned."
               />
-              <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-3">
-                <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                  Jargon / Fluff Flags
-                </div>
-                {critique.jargonFlags.length > 0 ? (
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {critique.jargonFlags.map((flag, index) => (
-                      <span
-                        key={`${flag}-${index}`}
-                        className="rounded-full border border-violet-400/20 bg-violet-400/10 px-2 py-1 text-[11px] text-violet-200"
-                      >
-                        {flag}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="mt-2 text-xs text-slate-500">
-                    No jargon or fluff flags returned.
-                  </p>
-                )}
-              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/40 p-3">
+              <span className="mr-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                Jargon Flags
+              </span>
+              {critique.jargonFlags.length > 0 ? (
+                critique.jargonFlags.map((flag, index) => (
+                  <span
+                    key={`${flag}-${index}`}
+                    className="rounded border border-amber-400/20 bg-amber-400/5 px-2 py-1 font-mono text-[9px] text-amber-300"
+                  >
+                    {flag}
+                  </span>
+                ))
+              ) : (
+                <span className="text-xs text-slate-500">No flags</span>
+              )}
+              {critique.pacingNote && (
+                <span className="ml-auto rounded-full border border-sky-500/20 px-2.5 py-1 text-[10px] text-sky-300">
+                  Pacing: {critique.pacingNote}
+                </span>
+              )}
             </div>
 
-            <div className="mt-3 rounded-lg border border-emerald-400/25 bg-emerald-400/5 p-4">
+            <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/40 p-4">
               <div className="flex items-center justify-between gap-3">
-                <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-emerald-300">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
                   Rewritten 15-Second Hook
                 </div>
                 <button
                   type="button"
                   onClick={() => void copyHook()}
-                  className="flex items-center gap-1.5 rounded-md border border-emerald-400/30 px-2.5 py-1.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-400/10"
+                  className="flex h-8 items-center gap-1.5 rounded-md border border-slate-700 px-2.5 text-[10px] font-medium text-slate-300 hover:bg-slate-800"
                 >
-                  <Clipboard className="h-3.5 w-3.5" />
-                  Copy Hook
+                  {copyMessage === 'Hook copied.' ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Clipboard className="h-3.5 w-3.5" />
+                      Copy Hook
+                    </>
+                  )}
                 </button>
               </div>
-              <p className="mt-2 text-sm font-medium leading-6 text-slate-100">
+              <p className="mt-3 border-l-2 border-slate-600 pl-3 text-[15px] font-medium leading-7 text-slate-100">
                 {critique.improvedHook15s || 'No rewritten hook was returned.'}
               </p>
-              {copyMessage && (
-                <div className="mt-2 flex items-center gap-1 text-[11px] text-slate-400">
-                  {copyMessage === 'Hook copied.' && (
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  )}
-                  {copyMessage}
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={props.onProceedToLive}
-                className="mt-4 flex items-center gap-2 text-xs font-semibold text-sky-300 hover:text-sky-200"
-              >
-                Enter Live Pitch Room
-                <ArrowRight className="h-4 w-4" />
-              </button>
             </div>
+
+            <button
+              type="button"
+              onClick={props.onProceedToLive}
+              className="btn-primary mt-3 flex h-12 w-full items-center justify-between px-4 text-sm font-semibold"
+            >
+              <span>Rehearse This Pitch Live</span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
           </div>
         )}
       </section>
@@ -693,6 +597,113 @@ export default function PrepVault(props: PrepVaultProps) {
 
 function SparkIcon() {
   return <ShieldCheck className="h-4 w-4" />
+}
+
+function PreFlightCard({
+  personaLabel,
+  rubric,
+  effectiveStrictLocalOnly,
+}: {
+  personaLabel: string
+  rubric: string[]
+  effectiveStrictLocalOnly: boolean
+}) {
+  return (
+    <div className="flex min-h-[470px] flex-col rounded-lg border border-slate-800 bg-slate-950/30 p-5">
+      <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+        <div>
+          <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+            Pre-Flight Briefing
+          </div>
+          <h2 className="mt-1 text-lg font-semibold">{personaLabel} Rubric</h2>
+        </div>
+        <ShieldCheck className="h-5 w-5 text-slate-500" />
+      </div>
+
+      <div className="mt-5 grid grid-cols-2 gap-2">
+        {rubric.map((axis) => (
+          <div key={axis} className="rounded-md border border-slate-800 bg-slate-900/40 px-3 py-3">
+            <div className="font-mono text-[9px] uppercase tracking-[0.12em] text-slate-500">
+              Evaluation Axis
+            </div>
+            <div className="mt-1.5 text-sm font-medium text-slate-200">{axis}</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="mt-5">
+        <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+          Routing Signal
+        </div>
+        <div className="mt-3 flex items-center gap-2">
+          <div className="flex h-10 flex-1 items-center gap-2 rounded-md border border-emerald-400/30 bg-emerald-400/5 px-3">
+            <span className="led" />
+            <div>
+              <div className="font-mono text-[9px] font-semibold text-emerald-300">NANO 4</div>
+              <div className="text-[9px] text-slate-500">On-Device</div>
+            </div>
+          </div>
+          <div className="h-px w-5 bg-slate-700" />
+          <div
+            className={`flex h-10 flex-1 items-center gap-2 rounded-md border px-3 ${
+              effectiveStrictLocalOnly
+                ? 'border-slate-800 bg-slate-900/30 opacity-50'
+                : 'border-sky-500/30 bg-sky-500/5'
+            }`}
+          >
+            <span className={`led ${effectiveStrictLocalOnly ? '' : 'is-cloud'}`} />
+            <div>
+              <div className={`font-mono text-[9px] font-semibold ${effectiveStrictLocalOnly ? 'text-slate-500' : 'text-sky-300'}`}>
+                {effectiveStrictLocalOnly ? 'BLOCKED' : 'CLOUD'}
+              </div>
+              <div className="text-[9px] text-slate-500">
+                {effectiveStrictLocalOnly ? 'No Egress' : 'Fallback'}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-auto rounded-md border border-slate-800 px-3 py-3 text-xs leading-5 text-slate-500">
+        {effectiveStrictLocalOnly
+          ? 'This run is restricted to local inference. Cloud requests and slide egress remain disabled.'
+          : 'Analysis starts locally. If Nano 4 cannot complete the request, the route may escalate to the cloud.'}
+      </div>
+    </div>
+  )
+}
+
+function AnalysisSkeleton() {
+  return (
+    <div aria-live="polite" className="min-h-[470px]">
+      <div className="flex h-11 items-center gap-2 border-b border-slate-800 pb-3">
+        <LoaderCircle className="h-4 w-4 animate-spin text-emerald-400" />
+        <span className="text-xs font-medium text-slate-300">
+          Analyzing locally on Gemini Nano 4...
+        </span>
+      </div>
+      <div className="mt-4 grid grid-cols-2 gap-3">
+        {[0, 1].map((item) => (
+          <div key={item} className="h-24 rounded-lg border border-slate-800 bg-slate-950/40 p-3">
+            <div className="h-2 w-20 rounded bg-slate-800 animate-pulse" />
+            <div className="mt-5 h-8 w-16 rounded bg-slate-800 animate-pulse" />
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-3">
+        {[0, 1].map((item) => (
+          <div key={item} className="h-44 rounded-lg border border-slate-800 bg-slate-950/40 p-3">
+            <div className="h-2 w-24 rounded bg-slate-800 animate-pulse" />
+            <div className="mt-5 space-y-3">
+              <div className="h-2 w-full rounded bg-slate-800 animate-pulse" />
+              <div className="h-2 w-3/4 rounded bg-slate-800 animate-pulse" />
+              <div className="h-2 w-5/6 rounded bg-slate-800 animate-pulse" />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 function ExecutionBanner({
@@ -742,12 +753,28 @@ function ScoreMeter({ label, value }: { label: string; value: number }) {
     typeof value === 'number' && Number.isFinite(value)
       ? Math.max(0, Math.min(100, value))
       : 0
+  const [displayValue, setDisplayValue] = useState(0)
+
+  useEffect(() => {
+    const start = performance.now()
+    const duration = 420
+    let frame = 0
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - start) / duration)
+      const eased = 1 - Math.pow(1 - progress, 3)
+      setDisplayValue(Math.round(safeValue * eased))
+      if (progress < 1) frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [safeValue])
+
   return (
     <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-3">
       <div className="flex items-center justify-between text-xs">
         <span className="font-medium text-slate-300">{label}</span>
-        <span className="font-semibold text-slate-100">
-          {Math.round(safeValue)} <span className="text-slate-500">/100</span>
+        <span className="font-semibold text-slate-100 tabular-nums">
+          {displayValue} <span className="text-slate-500">/100</span>
         </span>
       </div>
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800">

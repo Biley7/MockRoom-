@@ -1,18 +1,29 @@
 import { useCallback, useEffect, useState } from 'react'
+import { onAuthStateChanged, type User } from 'firebase/auth'
 import {
+  Aperture,
+  ArrowRight,
+  BarChart3,
   ChevronRight,
-  Mic,
+  Cloud,
+  Moon,
+  RefreshCw,
   ShieldCheck,
+  Sun,
+  Mic2,
   Sparkles,
-  TestTube2,
-  UserRound,
+  Volume2,
 } from 'lucide-react'
-import TelemetryHUD, {
-  type NanoReadiness,
-} from './components/TelemetryHUD'
+import TelemetryHUD, { type NanoReadiness } from './components/TelemetryHUD'
 import PrepVault from './components/PrepVault'
 import LivePitchRoom from './components/LivePitchRoom'
 import DebriefStudio from './components/DebriefStudio'
+import {
+  auth,
+  signInAsGuest,
+  signInWithGoogle,
+  signOutUser,
+} from './lib/firebase'
 import { checkLocalNanoStatus } from './lib/hybridAI'
 import type {
   DebriefAuditResult,
@@ -34,70 +45,53 @@ interface SessionState {
   debrief: DebriefAuditResult | null
 }
 
-const TABS: {
-  id: ActiveTab
-  number: string
-  title: string
-  subtitle: string
-  icon: typeof ShieldCheck
-}[] = [
-  {
-    id: 'prep',
-    number: '01',
-    title: 'Private Prep Vault',
-    subtitle: 'Local',
-    icon: ShieldCheck,
-  },
-  {
-    id: 'live',
-    number: '02',
-    title: 'Live Pitch Room',
-    subtitle: 'Voice + Cam',
-    icon: Mic,
-  },
-  {
-    id: 'debrief',
-    number: '03',
-    title: 'Deep Debrief & Drills',
-    subtitle: 'Cloud + Sync',
-    icon: Sparkles,
-  },
+const TABS = [
+  { id: 'prep' as const, number: '01', title: 'Prep Vault', subtitle: 'Local-First', purpose: 'Iterate scripts privately before going live', icon: ShieldCheck },
+  { id: 'live' as const, number: '02', title: 'Live Pitch Room', subtitle: 'Voice + Cam', purpose: 'Pitch in real time to an active AI judge panel', icon: Mic2 },
+  { id: 'debrief' as const, number: '03', title: 'Deep Debrief', subtitle: 'Audit + Drills', purpose: 'Review the verdict and sharpen objections', icon: Sparkles },
 ]
 
-const PERSONAS: { id: JudgePersona; label: string }[] = [
-  { id: 'yc_partner', label: 'YC Partner' },
-  { id: 'hackathon_judge', label: 'Hackathon Judge' },
-  { id: 'faang_interviewer', label: 'FAANG Interviewer' },
+const PERSONAS: { id: JudgePersona; label: string; flavor: string }[] = [
+  { id: 'yc_partner', label: 'YC Partner', flavor: 'Market size, traction & sharp hooks' },
+  { id: 'hackathon_judge', label: 'Hackathon Judge', flavor: 'Architecture, demo clarity & impact' },
+  { id: 'faang_interviewer', label: 'FAANG Interviewer', flavor: 'System depth, trade-offs & precision' },
 ]
 
 function uniqueId(prefix: string): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return crypto.randomUUID()
-  }
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID()
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('prep')
-  const [selectedPersona, setSelectedPersona] =
-    useState<JudgePersona>('yc_partner')
-  const [isOnline, setIsOnline] = useState(() =>
-    typeof navigator === 'undefined' ? true : navigator.onLine,
+function GoogleMark() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
+      <path fill="#4285F4" d="M21.35 12.2c0-.74-.07-1.45-.2-2.14H12v4.04h5.24a4.48 4.48 0 0 1-1.94 2.94v2.52h3.14c1.84-1.7 2.91-4.2 2.91-7.36Z"/>
+      <path fill="#34A853" d="M12 22c2.62 0 4.82-.87 6.43-2.44l-3.14-2.52c-.87.58-1.98.93-3.29.93-2.53 0-4.67-1.71-5.44-4.01H3.31v2.59A10 10 0 0 0 12 22Z"/>
+      <path fill="#FBBC05" d="M6.56 13.96A6 6 0 0 1 6.24 12c0-.68.12-1.34.32-1.96V7.45H3.31A10 10 0 0 0 2 12c0 1.62.39 3.16 1.31 4.55l3.25-2.59Z"/>
+      <path fill="#EA4335" d="M12 5.03c1.43 0 2.7.49 3.71 1.45l2.78-2.78A9.6 9.6 0 0 0 12 1.96a10 10 0 0 0-8.69 5.49l3.25 2.59C7.33 6.74 9.47 5.03 12 5.03Z"/>
+    </svg>
   )
+}
+
+function App() {
+  const [entered, setEntered] = useState(false)
+  const [activeTab, setActiveTab] = useState<ActiveTab>('prep')
+  const [theme, setTheme] = useState<'dark' | 'light'>(() =>
+    localStorage.getItem('mockroom-theme') === 'dark' ? 'dark' : 'light',
+  )
+  const [selectedPersona, setSelectedPersona] = useState<JudgePersona>('yc_partner')
+  const [isOnline, setIsOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine)
   const [simulatedOffline, setSimulatedOffline] = useState(false)
+  const [nanoReadiness, setNanoReadiness] = useState<NanoReadiness>('checking')
+  const [telemetryLogOpen, setTelemetryLogOpen] = useState(false)
+  const [user, setUser] = useState<User | null>(auth?.currentUser ?? null)
+  const [authLoading, setAuthLoading] = useState(false)
   const strictLocalOnly = simulatedOffline || !isOnline
-  const [nanoReadiness, setNanoReadiness] =
-    useState<NanoReadiness>('checking')
   const [session, setSession] = useState<SessionState>({
-    pitchScript: '',
-    critique: null,
-    liveEvents: [],
-    liveScorecard: null,
-    debrief: null,
+    pitchScript: '', critique: null, liveEvents: [], liveScorecard: null, debrief: null,
   })
   const [telemetry, setTelemetry] = useState<TelemetryState>({
-    isOnline:
-      typeof navigator === 'undefined' ? true : navigator.onLine,
+    isOnline: typeof navigator === 'undefined' ? true : navigator.onLine,
     simulatedOffline: false,
     lastInferenceSource: 'UNKNOWN',
     lastModelUsed: null,
@@ -108,333 +102,199 @@ function App() {
   })
 
   useEffect(() => {
-    const handleOnline = () => {
-      setIsOnline(true)
-      setTelemetry((current) => ({ ...current, isOnline: true }))
-    }
-    const handleOffline = () => {
-      setIsOnline(false)
-      setTelemetry((current) => ({ ...current, isOnline: false }))
-    }
-    window.addEventListener('online', handleOnline)
-    window.addEventListener('offline', handleOffline)
-    return () => {
-      window.removeEventListener('online', handleOnline)
-      window.removeEventListener('offline', handleOffline)
-    }
-  }, [])
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('mockroom-theme', theme)
+  }, [theme])
 
-  const refreshNano = useCallback(async () => {
-    try {
-      const status = await checkLocalNanoStatus()
-      setNanoReadiness(status)
-    } catch {
-      setNanoReadiness('unavailable')
-    }
+  useEffect(() => {
+    if (!auth) return
+    return onAuthStateChanged(auth, setUser)
   }, [])
 
   useEffect(() => {
-    const readinessTimer = window.setTimeout(() => {
-      void refreshNano()
-    }, 0)
-    return () => window.clearTimeout(readinessTimer)
-  }, [refreshNano])
+    const handleOnline = () => { setIsOnline(true); setTelemetry(c => ({ ...c, isOnline: true })) }
+    const handleOffline = () => { setIsOnline(false); setTelemetry(c => ({ ...c, isOnline: false })) }
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    return () => { window.removeEventListener('online', handleOnline); window.removeEventListener('offline', handleOffline) }
+  }, [])
+
+  const refreshNano = useCallback(async () => {
+    try { setNanoReadiness(await checkLocalNanoStatus()) } catch { setNanoReadiness('unavailable') }
+  }, [])
+
+  useEffect(() => { void refreshNano() }, [refreshNano])
 
   const recordTelemetry = useCallback((entry: TelemetryEntry) => {
-    setTelemetry((current) => {
-      const alreadyRecorded = current.history.some(
-        (item) => item.id === entry.id,
-      )
-      if (alreadyRecorded) return current
-
-      const history = [entry, ...current.history].slice(0, 100)
-      const isSuccessfulLocal =
-        entry.inferenceEvent !== false &&
-        !entry.uiTest &&
-        entry.success &&
-        entry.inferenceSource === 'ON_DEVICE'
-      const isSuccessfulCloud =
-        entry.inferenceEvent !== false &&
-        !entry.uiTest &&
-        entry.success &&
-        entry.inferenceSource === 'IN_CLOUD'
-
+    setTelemetry(current => {
+      if (current.history.some(item => item.id === entry.id)) return current
+      const local = entry.inferenceEvent !== false && !entry.uiTest && entry.success && entry.inferenceSource === 'ON_DEVICE'
+      const cloud = entry.inferenceEvent !== false && !entry.uiTest && entry.success && entry.inferenceSource === 'IN_CLOUD'
       return {
         ...current,
-        lastInferenceSource: entry.uiTest
-          ? 'UNKNOWN'
-          : entry.inferenceSource,
-        lastModelUsed: entry.uiTest
-          ? null
-          : entry.modelUsed && entry.modelUsed !== 'unknown'
-            ? entry.modelUsed
-            : null,
+        lastInferenceSource: entry.uiTest ? 'UNKNOWN' : entry.inferenceSource,
+        lastModelUsed: entry.uiTest ? null : entry.modelUsed || null,
         lastLatencyMs: entry.latencyMs,
-        localCallsSavedCount:
-          current.localCallsSavedCount + (isSuccessfulLocal ? 1 : 0),
-        cloudCallsCount:
-          current.cloudCallsCount + (isSuccessfulCloud ? 1 : 0),
-        history,
+        localCallsSavedCount: current.localCallsSavedCount + (local ? 1 : 0),
+        cloudCallsCount: current.cloudCallsCount + (cloud ? 1 : 0),
+        history: [entry, ...current.history].slice(0, 100),
       }
     })
   }, [])
 
-  const sendTelemetryPing = () => {
-    recordTelemetry({
-      id: uniqueId('ui-test'),
-      timestamp: Date.now(),
-      inferenceSource: 'UNKNOWN',
-      modelUsed: '',
-      latencyMs: 0,
-      executionMode: 'PREFER_ON_DEVICE',
-      success: true,
-      operationLabel: 'UI/test telemetry ping',
-      uiTest: true,
-    })
+  const sendTelemetryPing = () => recordTelemetry({
+    id: uniqueId('ui-test'), timestamp: Date.now(), inferenceSource: 'UNKNOWN',
+    modelUsed: '', latencyMs: 0, executionMode: 'PREFER_ON_DEVICE',
+    success: true, operationLabel: 'UI/test telemetry ping', uiTest: true,
+  })
+
+  const toggleOffline = () => setSimulatedOffline(current => {
+    const next = !current
+    setTelemetry(c => ({ ...c, simulatedOffline: next }))
+    return next
+  })
+
+  const runAuthAction = async (action: () => Promise<unknown>) => {
+    if (!auth) return
+    setAuthLoading(true)
+    try { await action(); setEntered(true) } finally { setAuthLoading(false) }
   }
 
-  const toggleOffline = () => {
-    setSimulatedOffline((current) => {
-      const next = !current
-      setTelemetry((telemetryCurrent) => ({
-        ...telemetryCurrent,
-        simulatedOffline: next,
-      }))
-      return next
-    })
-  }
+  const active = TABS.find(tab => tab.id === activeTab)!
+  const latestModelIdle = telemetry.history.length === 0 || telemetry.history.every(entry => entry.uiTest)
+  const statusLabel = latestModelIdle
+    ? 'Idle · Ready'
+    : `${telemetry.lastInferenceSource === 'IN_CLOUD' ? 'IN_CLOUD' : telemetry.lastInferenceSource === 'ON_DEVICE' ? 'ON_DEVICE' : 'UNKNOWN'} · ${Math.round(telemetry.lastLatencyMs ?? 0)}ms`
 
-  const activeTabDetails = TABS.find((tab) => tab.id === activeTab)!
+  if (!entered) {
+    return (
+      <main className="landing-page relative min-h-screen overflow-hidden">
+        <div className="landing-glow" />
+        <header className="relative z-10 mx-auto flex h-20 max-w-6xl items-center px-6">
+          <button className="flex items-center gap-2.5" onClick={() => setEntered(false)} aria-label="MockRoom AI home">
+            <span className="brand-mark"><Aperture className="h-5 w-5" /></span>
+            <span className="text-sm font-bold">MockRoom AI</span>
+          </button>
+          <div className="ml-auto flex items-center gap-2">
+            <div className="nano-pill hidden sm:flex"><span className="led" />{nanoReadiness === 'available' ? 'Nano 4 Ready' : 'Hybrid Engine'}</div>
+            <button className="icon-button" onClick={() => setTheme(current => current === 'light' ? 'dark' : 'light')} aria-label="Toggle theme">
+              {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+            </button>
+            <button className="ghost-button hidden sm:inline-flex" onClick={() => void runAuthAction(signInWithGoogle)}>Sign in</button>
+          </div>
+        </header>
+
+        <section className="relative z-10 mx-auto flex max-w-6xl flex-col items-center px-6 pt-[clamp(28px,7vh,72px)] text-center">
+          <div className="eyebrow-pill">Hybrid AI Pitch & Interview Studio <span>·</span> Nano 4 + Gemini 3.x</div>
+          <h1 className="landing-title mt-6 max-w-4xl">Rehearse like the room is real.</h1>
+          <p className="mt-5 max-w-3xl text-base leading-7 text-[var(--text-secondary)] sm:text-lg">
+            Draft privately 100% offline with built-in Gemini Nano 4, pitch live to a multimodal AI judge panel, and walk away with an executive rubric debrief.
+          </p>
+          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+            <button className="primary-cta" disabled={authLoading} onClick={() => void runAuthAction(signInAsGuest)}>
+              Continue as Guest <ArrowRight className="h-4 w-4" />
+            </button>
+            <button className="secondary-cta" disabled={authLoading} onClick={() => void runAuthAction(signInWithGoogle)}>
+              <GoogleMark /> Sign in with Google
+            </button>
+          </div>
+
+          <div className="mt-[clamp(28px,6vh,52px)] grid w-full grid-cols-1 gap-4 text-left md:grid-cols-3">
+            <article className="pipeline-card">
+              <div className="pipeline-card-top"><span>01</span><span className="route-pill local"><ShieldCheck className="h-3.5 w-3.5" />100% Local · $0</span></div>
+              <h2>Private Prep Vault</h2><p>Iterate scripts & slides offline on Gemini Nano 4 with zero cloud egress.</p>
+            </article>
+            <article className="pipeline-card">
+              <div className="pipeline-card-top"><span>02</span><span className="route-pill cloud"><Volume2 className="h-3.5 w-3.5" />Voice + Camera</span></div>
+              <h2>Live Pitch Room</h2><p>Real-time AI judge panel with live rubric scoring & timestamped coaching.</p>
+            </article>
+            <article className="pipeline-card">
+              <div className="pipeline-card-top"><span>03</span><span className="route-pill neutral"><Cloud className="h-3.5 w-3.5" />Cloud + Sync</span></div>
+              <h2>Deep Debrief & Drills</h2><p>Executive scorecard, synced history, and offline Q&A rebuttal flashcards.</p>
+            </article>
+          </div>
+        </section>
+      </main>
+    )
+  }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <TelemetryHUD
-        isOnline={isOnline}
-        simulatedOffline={simulatedOffline}
-        strictLocalOnly={strictLocalOnly}
-        onToggleOffline={toggleOffline}
-        telemetry={telemetry}
-        nanoReadiness={nanoReadiness}
-        onRefreshNano={() => void refreshNano()}
-      />
+    <div className="studio-shell h-screen overflow-hidden">
+      {strictLocalOnly && <div aria-hidden="true" className="offline-airgap-hairline" />}
+      <aside className="studio-sidebar">
+        <button className="sidebar-brand" onClick={() => setEntered(false)}>
+          <span className="brand-mark"><Aperture className="h-5 w-5" /></span>
+          <span><strong>MockRoom AI</strong><small>Hybrid Studio</small></span>
+        </button>
 
-      <nav
-        aria-label="Studio stages"
-        className="border-b border-slate-800 bg-slate-950/95"
-      >
-        <div className="mx-auto grid max-w-[1600px] grid-cols-1 md:grid-cols-3">
-          {TABS.map((tab) => {
+        <nav className="sidebar-nav" aria-label="Studio stages">
+          <p className="sidebar-label">Studio Pipeline</p>
+          {TABS.map(tab => {
             const Icon = tab.icon
-            const active = tab.id === activeTab
+            const selected = tab.id === activeTab
             return (
-              <button
-                key={tab.id}
-                type="button"
-                aria-current={active ? 'page' : undefined}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex min-h-16 items-center gap-3 border-b px-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-400 md:border-b-0 md:border-r md:border-slate-800 ${
-                  active
-                    ? 'bg-slate-900 text-slate-100'
-                    : 'text-slate-400 hover:bg-slate-900/50 hover:text-slate-200'
-                }`}
-              >
-                <span
-                  className={`grid h-9 w-9 shrink-0 place-items-center rounded-md border text-xs font-semibold ${
-                    active
-                      ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300'
-                      : 'border-slate-700 bg-slate-900 text-slate-500'
-                  }`}
-                >
-                  {tab.number}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold">
-                    {tab.title}
-                  </span>
-                  <span className="mt-0.5 block text-[10px] uppercase tracking-[0.16em] text-slate-500">
-                    {tab.subtitle}
-                  </span>
-                </span>
-                {active ? (
-                  <Icon className="h-4 w-4 text-emerald-400" />
-                ) : (
-                  <ChevronRight className="h-4 w-4 text-slate-700" />
-                )}
+              <button key={tab.id} className={`stage-nav ${selected ? 'active' : ''}`} onClick={() => setActiveTab(tab.id)} aria-current={selected ? 'page' : undefined}>
+                {selected && <span className="active-indicator" />}
+                <span className="stage-number">{tab.number}</span>
+                <Icon className="h-4 w-4" />
+                <span className="stage-name"><strong>{tab.title}</strong><small>{tab.subtitle}</small></span>
+                <ChevronRight className="ml-auto h-3.5 w-3.5 stage-chevron" />
               </button>
             )
           })}
-        </div>
-      </nav>
+        </nav>
 
-      <main className="mx-auto max-w-[1600px] px-3 py-5 sm:px-5 lg:px-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
-              Active Studio
-            </div>
-            <h1 className="mt-1 text-lg font-semibold text-slate-100">
-              {activeTabDetails.title}
-            </h1>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {activeTab !== 'live' && (
-              <label className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-2">
-                <UserRound className="h-4 w-4 text-slate-500" />
-                <span className="text-xs text-slate-500">Persona</span>
-                <select
-                  value={selectedPersona}
-                  onChange={(event) =>
-                    setSelectedPersona(event.target.value as JudgePersona)
-                  }
-                  className="border-0 bg-transparent text-xs font-medium text-slate-200 outline-none"
-                >
-                  {PERSONAS.map((persona) => (
-                    <option
-                      key={persona.id}
-                      value={persona.id}
-                      className="bg-slate-900"
-                    >
-                      {persona.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <button
-              type="button"
-              onClick={sendTelemetryPing}
-              className="flex h-9 items-center gap-2 rounded-md border border-sky-500/30 bg-sky-500/10 px-3 text-xs font-medium text-sky-200 hover:border-sky-400/50 hover:bg-sky-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-            >
-              <TestTube2 className="h-4 w-4" />
-              Test Telemetry Ping
+        <div className="persona-section">
+          <p className="sidebar-label">Active Judge Persona</p>
+          {PERSONAS.map(persona => (
+            <button key={persona.id} className={`persona-card ${selectedPersona === persona.id ? 'active' : ''}`} onClick={() => setSelectedPersona(persona.id)} aria-pressed={selectedPersona === persona.id}>
+              <span className="persona-dot" />
+              <span><strong>{persona.label}</strong><small>{persona.flavor}</small></span>
             </button>
-          </div>
+          ))}
         </div>
 
-        {strictLocalOnly && (
-          <div className="mb-4 flex items-center gap-2 rounded-md border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-xs text-amber-300">
-            <ShieldCheck className="h-4 w-4" />
-            Strict local mode is active. Cloud inference is not permitted.
+        <div className="sidebar-bottom">
+          <div className="engine-card">
+            <p className="sidebar-label">Hybrid Engine Status</p>
+            <div className="engine-row"><span className="led" /><strong>{isOnline ? 'Online' : 'Offline'}</strong><button role="switch" aria-checked={simulatedOffline} onClick={toggleOffline} className={`switch ${simulatedOffline ? 'on' : ''}`}><span /></button></div>
+            {strictLocalOnly && <div className="airgap-pill">Air-Gapped Local Mode</div>}
+            <div className="engine-row"><span className="led" /><strong>{nanoReadiness === 'available' ? 'Nano 4 Ready' : nanoReadiness === 'downloading' ? 'Nano 4 Downloading' : 'Cloud Fallback'}</strong><button className="micro-icon" onClick={() => void refreshNano()} aria-label="Refresh engine status"><RefreshCw className="h-3.5 w-3.5" /></button></div>
+            <div className="savings-row">$0 Local · {telemetry.localCallsSavedCount} cloud calls saved</div>
           </div>
-        )}
-
-        <section
-          className={
-            activeTab === 'prep'
-              ? 'block'
-              : activeTab === 'live'
-                ? 'block'
-                : 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px]'
-          }
-        >
-          <div
-            className={
-              activeTab === 'prep'
-                ? 'min-h-[420px]'
-                : 'min-h-[420px] rounded-xl border border-slate-800 bg-slate-900/60 p-5 sm:p-6'
-            }
-          >
-            {activeTab === 'debrief' && (
-              <></>
-            )}
-              {activeTab === 'prep' ? (
-                <PrepVault
-                  scriptText={session.pitchScript}
-                  onScriptChange={(value) =>
-                    setSession((current) => ({
-                      ...current,
-                      pitchScript: value,
-                    }))
-                  }
-                  persona={selectedPersona}
-                  onPersonaChange={setSelectedPersona}
-                  strictLocalOnly={strictLocalOnly}
-                  critiqueResult={session.critique}
-                  onCritiqueComplete={(result) =>
-                    setSession((current) => ({
-                      ...current,
-                      critique: result,
-                    }))
-                  }
-                  onRecordTelemetry={recordTelemetry}
-                  onProceedToLive={() => setActiveTab('live')}
-                />
-              ) : (
-                activeTab === 'live' ? (
-                  <LivePitchRoom
-                    persona={selectedPersona}
-                    onPersonaChange={setSelectedPersona}
-                    scriptText={session.pitchScript}
-                    critiqueResult={session.critique}
-                    strictLocalOnly={strictLocalOnly}
-                    liveEvents={session.liveEvents}
-                    onAddLiveEvent={(event) =>
-                      setSession((current) => ({
-                        ...current,
-                        liveEvents: [event, ...current.liveEvents].slice(0, 100),
-                      }))
-                    }
-                    liveScores={session.liveScorecard}
-                    onUpdateLiveScores={(scores) =>
-                      setSession((current) => ({
-                        ...current,
-                        liveScorecard: scores,
-                      }))
-                    }
-                    onRecordTelemetry={recordTelemetry}
-                    onProceedToDebrief={() => setActiveTab('debrief')}
-                    onDisableOfflineSimulation={
-                      simulatedOffline ? toggleOffline : undefined
-                    }
-                    onProceedToPrep={() => setActiveTab('prep')}
-                  />
-                ) : (
-                  <>
-                  <DebriefStudio
-                    persona={selectedPersona}
-                    scriptText={session.pitchScript}
-                    critiqueResult={session.critique}
-                    liveEvents={session.liveEvents}
-                    liveScores={session.liveScorecard}
-                    debriefResult={session.debrief}
-                    onDebriefComplete={(result) =>
-                      setSession((current) => ({ ...current, debrief: result }))
-                    }
-                    strictLocalOnly={strictLocalOnly}
-                    onRecordTelemetry={recordTelemetry}
-                  />
-                  </>
-                )
-              )}
+          <div className="user-chip">
+            <span className="avatar">{user?.photoURL ? <img src={user.photoURL} alt="" /> : <span>{user?.isAnonymous ? 'G' : 'U'}</span>}</span>
+            <span><strong>{user?.displayName ?? (user?.isAnonymous ? 'Guest' : 'Unsigned User')}</strong><small>{user?.isAnonymous ? 'Local session' : 'Signed in'}</small></span>
+            {user ? <button className="micro-icon" onClick={() => void signOutUser()} aria-label="Sign out">↗</button> : <button className="upgrade-button" onClick={() => void runAuthAction(signInWithGoogle)}>Upgrade</button>}
           </div>
+        </div>
+      </aside>
 
-          {activeTab === 'debrief' && (
-            <aside className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-                Session context
-              </div>
-              <div className="mt-3 space-y-2 text-xs text-slate-400">
-                <div className="flex justify-between border-b border-slate-800 pb-2">
-                  <span>Script</span>
-                  <span className="text-slate-200">{session.pitchScript ? 'Ready' : 'Empty'}</span>
-                </div>
-                <div className="flex justify-between border-b border-slate-800 pb-2">
-                  <span>Feedback</span>
-                  <span className="text-slate-200">{session.liveEvents.length}</span>
-                </div>
-                <div className="flex justify-between border-b border-slate-800 pb-2">
-                  <span>Scorecard</span>
-                  <span className="text-slate-200">{session.liveScorecard ? 'Ready' : 'Empty'}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Audit</span>
-                  <span className="text-slate-200">{session.debrief ? 'Ready' : 'Empty'}</span>
-                </div>
-              </div>
-            </aside>
+      <div className="studio-main">
+        <header className="utility-bar">
+          <div className="utility-title"><strong>{active.title}</strong><span>· {active.purpose}</span></div>
+          <div className="utility-actions">
+            <button className={`execution-badge ${telemetry.lastInferenceSource === 'IN_CLOUD' ? 'cloud' : telemetry.lastInferenceSource === 'ON_DEVICE' ? 'local' : ''}`}>
+              <span className="led" />{statusLabel}
+            </button>
+            <button className="telemetry-button" onClick={() => setTelemetryLogOpen(true)}><BarChart3 className="h-4 w-4" /><span>Telemetry Log</span><b>{telemetry.history.length}</b></button>
+            <button className="icon-button" onClick={() => setTheme(current => current === 'light' ? 'dark' : 'light')} aria-label="Toggle theme">{theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}</button>
+          </div>
+        </header>
+        <main className="workspace">
+          {activeTab === 'prep' && (
+            <PrepVault scriptText={session.pitchScript} onScriptChange={pitchScript => setSession(c => ({ ...c, pitchScript }))} persona={selectedPersona} onPersonaChange={setSelectedPersona} strictLocalOnly={strictLocalOnly} critiqueResult={session.critique} onCritiqueComplete={critique => setSession(c => ({ ...c, critique }))} onRecordTelemetry={recordTelemetry} onProceedToLive={() => setActiveTab('live')} />
           )}
-        </section>
-      </main>
+          {activeTab === 'live' && (
+            <LivePitchRoom persona={selectedPersona} onPersonaChange={setSelectedPersona} scriptText={session.pitchScript} critiqueResult={session.critique} strictLocalOnly={strictLocalOnly} liveEvents={session.liveEvents} onAddLiveEvent={event => setSession(c => ({ ...c, liveEvents: [event, ...c.liveEvents].slice(0, 100) }))} liveScores={session.liveScorecard} onUpdateLiveScores={liveScorecard => setSession(c => ({ ...c, liveScorecard }))} onRecordTelemetry={recordTelemetry} onProceedToDebrief={() => setActiveTab('debrief')} onDisableOfflineSimulation={simulatedOffline ? toggleOffline : undefined} onProceedToPrep={() => setActiveTab('prep')} />
+          )}
+          {activeTab === 'debrief' && (
+            <DebriefStudio persona={selectedPersona} scriptText={session.pitchScript} critiqueResult={session.critique} liveEvents={session.liveEvents} liveScores={session.liveScorecard} debriefResult={session.debrief} onDebriefComplete={debrief => setSession(c => ({ ...c, debrief }))} strictLocalOnly={strictLocalOnly} onRecordTelemetry={recordTelemetry} />
+          )}
+        </main>
+      </div>
+
+      <TelemetryHUD open={telemetryLogOpen} onClose={() => setTelemetryLogOpen(false)} isOnline={isOnline} simulatedOffline={simulatedOffline} strictLocalOnly={strictLocalOnly} onToggleOffline={toggleOffline} telemetry={telemetry} nanoReadiness={nanoReadiness} onRefreshNano={() => void refreshNano()} theme={theme} onThemeToggle={() => setTheme(c => c === 'light' ? 'dark' : 'light')} onTestPing={sendTelemetryPing} />
     </div>
   )
 }

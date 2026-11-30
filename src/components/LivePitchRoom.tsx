@@ -8,13 +8,13 @@ import {
 import {
   AlertCircle,
   ArrowLeft,
-  ArrowRight,
   Camera,
   CameraOff,
   Mic,
+  Radio,
   Send,
-  ShieldCheck,
   Square,
+  Volume2,
   WifiOff,
 } from 'lucide-react'
 import { createLivePitchSession } from '../lib/liveCoach'
@@ -50,12 +50,6 @@ type SessionStatus =
   | 'paused'
   | 'ended'
   | 'error'
-
-const PERSONAS: { id: JudgePersona; label: string }[] = [
-  { id: 'yc_partner', label: 'YC Partner' },
-  { id: 'hackathon_judge', label: 'Hackathon Technical Judge' },
-  { id: 'faang_interviewer', label: 'FAANG Interviewer' },
-]
 
 const LIVE_MODEL_ID = 'gemini-3.1-flash-live-preview'
 
@@ -112,11 +106,13 @@ export default function LivePitchRoom(props: LivePitchRoomProps) {
   const [status, setStatus] = useState<SessionStatus>('idle')
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [cameraEnabled, setCameraEnabled] = useState(false)
+  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null)
   const [cameraError, setCameraError] = useState<string | null>(null)
   const [nudgeText, setNudgeText] = useState('')
   const [nudgeError, setNudgeError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [isStopping, setIsStopping] = useState(false)
+  const [sessionElapsedSeconds, setSessionElapsedSeconds] = useState(0)
 
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -130,7 +126,6 @@ export default function LivePitchRoom(props: LivePitchRoomProps) {
 
   const actuallyOffline =
     typeof navigator !== 'undefined' ? !navigator.onLine : false
-  const personaLocked = status === 'connecting' || status === 'live'
 
   const stopFrameCapture = () => {
     if (frameTimerRef.current !== null) {
@@ -144,8 +139,15 @@ export default function LivePitchRoom(props: LivePitchRoomProps) {
     stopFrameCapture()
     cameraStreamRef.current?.getTracks().forEach((track) => track.stop())
     cameraStreamRef.current = null
+    setCameraStream(null)
     if (videoRef.current) videoRef.current.srcObject = null
   }
+
+  useEffect(() => {
+    if (!videoRef.current || !cameraStream) return
+    videoRef.current.srcObject = cameraStream
+    void videoRef.current.play()
+  }, [cameraStream])
 
   useEffect(() => {
     mountedRef.current = true
@@ -262,6 +264,22 @@ export default function LivePitchRoom(props: LivePitchRoomProps) {
     return stopFrameCapture
   }, [status, cameraEnabled, captureFrame])
 
+  useEffect(() => {
+    if (status !== 'live') {
+      return
+    }
+    const updateTimer = () => {
+      setSessionElapsedSeconds(
+        sessionStartRef.current
+          ? Math.max(0, Math.floor((Date.now() - sessionStartRef.current) / 1000))
+          : 0,
+      )
+    }
+    updateTimer()
+    const timer = window.setInterval(updateTimer, 1000)
+    return () => window.clearInterval(timer)
+  }, [status])
+
   const toggleCamera = async () => {
     if (cameraEnabled) {
       stopCamera()
@@ -290,10 +308,7 @@ export default function LivePitchRoom(props: LivePitchRoomProps) {
         return
       }
       cameraStreamRef.current = stream
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream
-        await videoRef.current.play().catch(() => undefined)
-      }
+      setCameraStream(stream)
       setCameraEnabled(true)
     } catch (error) {
       if (error instanceof DOMException) {
@@ -475,36 +490,27 @@ export default function LivePitchRoom(props: LivePitchRoomProps) {
     }
   }
 
-  const statusLabel =
+  const personaLabel =
+    props.persona === 'yc_partner'
+      ? 'YC Partner'
+      : props.persona === 'hackathon_judge'
+        ? 'Technical Judge'
+        : 'FAANG Interviewer'
+  const judgePresence =
     status === 'live'
-      ? 'LIVE'
+      ? 'Listening'
       : status === 'connecting'
-        ? 'CONNECTING'
-        : status === 'paused'
-          ? 'PAUSED'
-          : status === 'error'
-            ? 'ERROR'
-            : status === 'ended'
-              ? 'ENDED'
-              : 'READY'
-
-  const statusClass =
-    status === 'live'
-      ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300'
-      : status === 'connecting'
-        ? 'border-amber-400/30 bg-amber-400/10 text-amber-300'
-        : status === 'error'
-          ? 'border-red-400/30 bg-red-400/10 text-red-300'
-          : status === 'paused'
-            ? 'border-slate-600 bg-slate-800 text-slate-300'
-            : 'border-slate-700 bg-slate-900 text-slate-400'
+        ? 'Connecting'
+        : 'Standby'
+  const formatSessionTime = (seconds: number) =>
+    `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(460px,0.95fr)_minmax(480px,1.05fr)]">
+    <div className="grid h-[calc(100vh-96px)] min-h-[620px] gap-4 xl:grid-cols-[65%_35%]">
       {props.strictLocalOnly ? (
         <div
           role="alert"
-          className="xl:col-span-2 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3"
+          className="col-span-full mb-3 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3"
         >
           <div className="flex max-w-2xl items-start gap-3">
             <WifiOff className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
@@ -546,97 +552,106 @@ export default function LivePitchRoom(props: LivePitchRoomProps) {
           </div>
         </div>
       ) : (
-        <div className="xl:col-span-2 flex items-center gap-2 rounded-lg border border-sky-500/20 bg-sky-500/5 px-3 py-2 text-xs text-sky-300">
-          <ShieldCheck className="h-4 w-4" />
-          Cloud execution: Gemini Live Voice + Camera
-        </div>
+        null
       )}
 
-      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 sm:p-5">
-        <div className="mb-4">
-          <div className="mb-2 text-xs font-medium text-slate-300">Judge persona</div>
-          <div className="flex flex-wrap gap-2">
-            {PERSONAS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={props.persona === item.id}
-                disabled={personaLocked}
-                onClick={() => props.onPersonaChange(item.id)}
-                className={`rounded-full border px-3 py-1.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                  props.persona === item.id
-                    ? 'border-emerald-400/50 bg-emerald-400/10 text-emerald-200'
-                    : 'border-slate-700 bg-slate-950/40 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
+      <section className="min-h-0">
+        <div className="relative mx-auto aspect-video w-full overflow-hidden rounded-2xl border border-slate-800 bg-black">
+          <span className="pointer-events-none absolute left-3 top-3 z-10 h-5 w-5 border-l border-t border-white/30" />
+          <span className="pointer-events-none absolute right-3 top-3 z-10 h-5 w-5 border-r border-t border-white/30" />
+          <span className="pointer-events-none absolute bottom-3 left-3 z-10 h-5 w-5 border-b border-l border-white/30" />
+          <span className="pointer-events-none absolute bottom-3 right-3 z-10 h-5 w-5 border-b border-r border-white/30" />
 
-        <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-3">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-            Pitch context
-          </div>
-          {props.scriptText.trim() ? (
-            <p className="mt-2 line-clamp-4 text-xs leading-5 text-slate-300">
-              {props.scriptText.trim()}
-            </p>
-          ) : (
-            <p className="mt-2 text-xs text-slate-500">
-              No pitch script is available.
-            </p>
-          )}
-          {props.critiqueResult?.improvedHook15s && (
-            <div className="mt-3 border-t border-slate-800 pt-3">
-              <span className="text-[10px] uppercase text-slate-500">Improved hook</span>
-              <p className="mt-1 text-xs leading-5 text-emerald-200">
-                {props.critiqueResult.improvedHook15s}
-              </p>
-            </div>
-          )}
-        </div>
-
-        <div className="mt-4 overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
-          <div className="flex h-56 items-center justify-center sm:h-64">
-            {cameraEnabled ? (
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                muted
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <div className="flex flex-col items-center text-slate-600">
-                <CameraOff className="h-8 w-8" />
-                <span className="mt-2 text-xs">Camera preview off</span>
+          <div className="absolute left-1/2 top-[12%] z-20 -translate-x-1/2">
+            <div className="flex h-9 items-center gap-2 whitespace-nowrap rounded-full border border-white/10 bg-black/55 px-3 shadow-lg backdrop-blur-md">
+              <span className={`led ${status === 'live' ? 'is-live' : status === 'connecting' ? 'is-processing' : ''}`} />
+              <span className="text-[10px] font-medium text-white/90">{personaLabel}</span>
+              <span className="h-3 border-l border-white/10" />
+              <div className="flex h-4 items-center gap-0.5" aria-label={judgePresence}>
+                {[7, 11, 6, 13, 8].map((height, index) => (
+                  <span
+                    key={index}
+                    className={`w-0.5 rounded-full bg-white/70 ${status === 'live' ? 'animate-pulse' : ''}`}
+                    style={{ height: status === 'live' ? `${height}px` : '4px' }}
+                  />
+                ))}
               </div>
-            )}
-          </div>
-          <canvas ref={canvasRef} className="hidden" />
-          <div className="flex items-center justify-between border-t border-slate-800 px-3 py-2.5">
-            <div className={`flex items-center gap-2 rounded-full border px-2.5 py-1 text-[10px] font-semibold ${statusClass}`}>
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  status === 'live'
-                    ? 'bg-emerald-400'
-                    : status === 'connecting'
-                      ? 'animate-pulse bg-amber-400'
-                      : status === 'error'
-                        ? 'bg-red-400'
-                        : 'bg-slate-500'
-                }`}
-              />
-              {statusLabel}
-            </div>
-            {cameraEnabled && (
-              <span className="flex items-center gap-1.5 text-[10px] font-medium text-emerald-300">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                Camera active
+              <span className="font-mono text-[8px] uppercase text-white/60">
+                {status === 'live' ? 'Listening' : status === 'connecting' ? 'Connecting' : 'Standby'}
               </span>
+              {status === 'live' && (
+                <>
+                  <span className="h-3 border-l border-red-400/40" />
+                  <span className="font-mono text-[9px] font-semibold text-red-400">ON AIR</span>
+                  <span className="font-mono text-[9px] tabular-nums text-white/80">
+                    {formatSessionTime(sessionElapsedSeconds)}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {cameraStream ? (
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              className="absolute inset-0 z-10 h-full w-full scale-x-[-1] object-cover"
+            />
+          ) : (
+            <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-600">
+              <CameraOff className="h-8 w-8" />
+              <span className="mt-2 text-xs">Camera preview off</span>
+            </div>
+          )}
+          <canvas ref={canvasRef} className="hidden" />
+
+          <div className="absolute bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-black/70 p-1.5 shadow-2xl backdrop-blur-xl">
+            <div
+              aria-label={status === 'live' ? 'Microphone audio active' : 'Microphone standby'}
+              className="grid h-10 w-10 place-items-center rounded-full border border-white/10 text-white/80"
+            >
+              <Mic className="h-4 w-4" />
+            </div>
+            <button
+              type="button"
+              onClick={() => void toggleCamera()}
+              aria-label={cameraEnabled ? 'Turn camera off' : 'Turn camera on'}
+              className={`grid h-10 w-10 place-items-center rounded-full border transition ${
+                cameraEnabled
+                  ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300'
+                  : 'border-white/10 text-white/70 hover:bg-white/10'
+              }`}
+            >
+              {cameraEnabled ? <Camera className="h-4 w-4" /> : <CameraOff className="h-4 w-4" />}
+            </button>
+            {status === 'idle' || status === 'ended' || status === 'error' ? (
+              <button
+                type="button"
+                onClick={() => void startSession()}
+                disabled={props.strictLocalOnly || !navigator.onLine}
+                className="flex h-10 items-center gap-2 rounded-full bg-red-500 px-4 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Radio className="h-3.5 w-3.5" />
+                Start Live Pitch
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void endSession()}
+                disabled={isStopping}
+                className="flex h-10 items-center gap-2 rounded-full bg-red-500 px-4 text-xs font-semibold text-white disabled:opacity-50"
+              >
+                <Square className="h-3.5 w-3.5" />
+                End Session
+              </button>
             )}
+            <div className="hidden h-10 items-center gap-1.5 border-l border-white/10 px-3 font-mono text-[8px] text-white/60 md:flex">
+              <span className="led is-cloud" />
+              <span>Streaming Audio + Frames</span>
+              <span className="text-sky-300">Cloud Live</span>
+            </div>
           </div>
         </div>
         {(statusMessage || actionError) && (
@@ -652,65 +667,22 @@ export default function LivePitchRoom(props: LivePitchRoomProps) {
           </div>
         )}
 
-        <div className="mt-4 grid gap-2 sm:grid-cols-2">
-          {status === 'idle' || status === 'ended' || status === 'error' ? (
-            <button
-              type="button"
-              onClick={() => void startSession()}
-              disabled={props.strictLocalOnly || !navigator.onLine}
-              className="flex h-11 items-center justify-center gap-2 rounded-lg bg-emerald-400 px-4 text-sm font-semibold text-slate-950 hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Mic className="h-4 w-4" />
-              Start Live Pitch Room
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void endSession()}
-              disabled={isStopping}
-              className="flex h-11 items-center justify-center gap-2 rounded-lg border border-red-400/30 bg-red-400/10 px-4 text-sm font-semibold text-red-200 hover:bg-red-400/15 disabled:opacity-50"
-            >
-              <Square className="h-4 w-4" />
-              End & Debrief →
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void toggleCamera()}
-            className={`flex h-11 items-center justify-center gap-2 rounded-lg border px-4 text-sm font-medium ${
-              cameraEnabled
-                ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-200'
-                : 'border-slate-700 bg-slate-950/40 text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            {cameraEnabled ? (
-              <>
-                <CameraOff className="h-4 w-4" />
-                Camera OFF
-              </>
-            ) : (
-              <>
-                <Camera className="h-4 w-4" />
-                Camera ON
-              </>
-            )}
-          </button>
-        </div>
-
-        <form onSubmit={(event) => void sendNudge(event)} className="mt-3 flex gap-2">
+        <form onSubmit={(event) => void sendNudge(event)} className="mt-3 flex h-11 items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/40 px-2.5 focus-within:border-slate-600">
+          <Volume2 className="h-4 w-4 shrink-0 text-slate-500" />
           <input
             value={nudgeText}
             onChange={(event) => setNudgeText(event.target.value)}
-            placeholder="Send a quick instruction to your AI judge..."
-            className="h-10 min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-3 text-xs text-slate-100 outline-none placeholder:text-slate-600 focus:border-sky-400/60"
+            placeholder="Nudge the judge or ask a quiet follow-up..."
+            className="h-full min-w-0 flex-1 bg-transparent text-xs text-slate-100 outline-none placeholder:text-slate-600"
           />
+          <kbd className="hidden rounded border border-slate-700 px-1.5 py-0.5 font-mono text-[8px] text-slate-500 sm:block">ENTER</kbd>
           <button
             type="submit"
             disabled={status !== 'live'}
-            className="flex h-10 items-center gap-1.5 rounded-md border border-sky-500/30 bg-sky-500/10 px-3 text-xs font-medium text-sky-200 disabled:cursor-not-allowed disabled:opacity-40"
+            className="grid h-7 w-7 place-items-center rounded-md text-sky-300 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+            aria-label="Send quick nudge"
           >
             <Send className="h-3.5 w-3.5" />
-            Send
           </button>
         </form>
         {nudgeError && (
@@ -718,52 +690,59 @@ export default function LivePitchRoom(props: LivePitchRoomProps) {
         )}
       </section>
 
-      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 sm:p-5">
-        <div className="border-b border-slate-800 pb-4">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-sky-400">
-            Live AI Judge
-          </p>
-          <h2 className="mt-1 text-lg font-semibold">Function-Calling Telemetry</h2>
+      <section className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/60">
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-slate-800 px-4">
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+              Live Judge Telemetry
+            </div>
+          </div>
+          <span className={`led ${status === 'live' ? 'is-live' : ''}`} />
         </div>
 
-        <div className="mt-4">
-          <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-            Live Rubric
+        <div className="shrink-0 border-b border-slate-800 p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+              Live Rubric
+            </span>
+            <span className="font-mono text-[8px] text-slate-600">update_live_scores</span>
           </div>
           {props.liveScores ? (
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="space-y-3">
               <ScoreMeter label="Clarity" value={props.liveScores.clarity} />
               <ScoreMeter label="Confidence" value={props.liveScores.confidence} />
               <ScoreMeter label="Technical Depth" value={props.liveScores.technicalDepth} />
               <ScoreMeter label="Persuasion" value={props.liveScores.persuasion} />
             </div>
           ) : (
-            <div className="rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-4 text-xs text-slate-500">
-              No score updates yet. Gemini will update the rubric when it has enough evidence.
+            <div className="rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-3 text-xs leading-5 text-slate-500">
+              Waiting for the first score update.
             </div>
           )}
         </div>
 
-        <div className="mt-5">
-          <div className="mb-2 flex items-center justify-between">
+        <div className="flex min-h-0 flex-1 flex-col p-4">
+          <div className="mb-3 flex shrink-0 items-center justify-between">
             <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-              Real-Time Feedback
+              Coaching Cue Stream
             </div>
             {props.liveEvents.length > 0 && (
-              <div className="text-[10px] text-slate-500">
-                {props.liveEvents.length} event{props.liveEvents.length === 1 ? '' : 's'}
+              <div className="font-mono text-[9px] text-slate-500 tabular-nums">
+                {props.liveEvents.length} CUES
               </div>
             )}
           </div>
           {props.liveEvents.length === 0 ? (
-            <div className="flex min-h-48 flex-col items-center justify-center rounded-lg border border-slate-800 bg-slate-950/40 px-4 text-center">
-              <Mic className="h-5 w-5 text-slate-600" />
-              <p className="mt-2 text-xs text-slate-500">
-                Live feedback events will appear here after Gemini calls the feedback tool.
-              </p>
+            <div className="grid min-h-48 flex-1 place-items-center rounded-lg border border-dashed border-slate-800 bg-slate-950/20 px-5 text-center">
+              <div>
+                <Mic className="mx-auto h-5 w-5 text-slate-600" />
+                <p className="mt-3 text-xs leading-5 text-slate-500">
+                  Live tool-call scores and timestamped judge notes will stream here automatically.
+                </p>
+              </div>
             </div>
           ) : (
-            <div className="max-h-[520px] space-y-2 overflow-y-auto pr-1">
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
               {[...props.liveEvents]
                 .sort((a, b) => b.timestamp - a.timestamp)
                 .slice(0, 30)
@@ -773,17 +752,6 @@ export default function LivePitchRoom(props: LivePitchRoomProps) {
             </div>
           )}
         </div>
-
-        {props.liveEvents.length > 0 && status === 'live' && (
-          <button
-            type="button"
-            onClick={() => void endSession()}
-            className="mt-4 flex items-center gap-2 text-xs font-semibold text-sky-300 hover:text-sky-200"
-          >
-            Continue to Debrief
-            <ArrowRight className="h-4 w-4" />
-          </button>
-        )}
       </section>
     </div>
   )
@@ -794,21 +762,41 @@ function ScoreMeter({ label, value }: { label: string; value: number }) {
     typeof value === 'number' && Number.isFinite(value)
       ? Math.max(0, Math.min(100, value))
       : 0
+  const [pulse, setPulse] = useState(false)
+  const previousValue = useRef(valid)
+
+  useEffect(() => {
+    if (previousValue.current === valid) return
+    previousValue.current = valid
+    setPulse(true)
+    const timer = window.setTimeout(() => setPulse(false), 400)
+    return () => window.clearTimeout(timer)
+  }, [valid])
+
   return (
-    <div className="rounded-lg border border-slate-800 bg-slate-950/40 p-3">
+    <div
+      className={`rounded-md border p-2.5 transition-opacity ${
+        pulse
+          ? 'border-sky-400/40 bg-sky-500/10'
+          : 'border-slate-800 bg-slate-950/40'
+      }`}
+    >
       <div className="flex items-center justify-between text-xs">
         <span className="text-slate-300">{label}</span>
-        <span className="font-semibold text-slate-100">
+        <span className="font-mono font-semibold text-slate-100 tabular-nums">
           {typeof value === 'number' && Number.isFinite(value)
             ? `${Math.round(value)}`
             : '—'}{' '}
           <span className="text-slate-500">/100</span>
         </span>
       </div>
-      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800">
+      <div className="mt-2 h-1 overflow-hidden rounded-full bg-slate-800">
         <div
-          className="h-full rounded-full bg-sky-400"
-          style={{ width: `${valid}%` }}
+          className="h-full rounded-full bg-sky-400 transition-[width] duration-[220ms]"
+          style={{
+            width: `${valid}%`,
+            transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
+          }}
         />
       </div>
     </div>

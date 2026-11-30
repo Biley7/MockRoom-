@@ -164,7 +164,7 @@ function syncLabel(status: PitchSessionRecord['syncedStatus']): {
 } {
   if (status === 'synced') {
     return {
-      label: 'Synced to Cloud',
+      label: 'Synced',
       style: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
     }
   }
@@ -200,6 +200,7 @@ export default function DebriefStudio(props: DebriefStudioProps) {
   const [historyError, setHistoryError] = useState<string | null>(null)
   const [selectedHistory, setSelectedHistory] =
     useState<PitchSessionRecord | null>(null)
+  const [archiveCollapsed, setArchiveCollapsed] = useState(false)
   const [user, setUser] = useState<User | null>(auth?.currentUser ?? null)
 
   const saveGuardRef = useRef(false)
@@ -343,13 +344,6 @@ export default function DebriefStudio(props: DebriefStudioProps) {
       setDrillError('Enter an answer before evaluating the card.')
       return
     }
-    if (props.strictLocalOnly || !navigator.onLine) {
-      setDrillError(
-        'Local-only and offline drill evaluation is unavailable because no verified Nano execution result was received. The answer is preserved.',
-      )
-      return
-    }
-
     setDrillLoading(true)
     try {
       const response = await evaluateDrillAnswer(
@@ -396,253 +390,330 @@ export default function DebriefStudio(props: DebriefStudioProps) {
   }
 
   const audit = props.debriefResult
+  const displayAudit = selectedHistory?.debrief ?? audit
   const auditStatus = savedRecord
     ? syncLabel(savedRecord.syncedStatus)
     : null
 
   return (
-    <div className="space-y-5">
-      <section className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
-              Deep AI Debrief Audit
-            </p>
-            <h2 className="mt-1 text-xl font-semibold">Pitch readiness review</h2>
-          </div>
-          {audit && (
-            <div className="w-full max-w-xs">
-              <div className="mb-1 flex justify-between text-xs">
-                <span className="text-slate-400">Overall readiness</span>
-                <span className="font-semibold text-slate-100">{audit.overallScore}/100</span>
+    <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
+      <div className="min-w-0 space-y-4">
+        <section className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 sm:p-5">
+          <div className="flex flex-wrap items-stretch justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
+                Executive Debrief
+              </p>
+              <h2 className="mt-1 text-xl font-semibold">Pitch readiness verdict</h2>
+              {displayAudit && (
+                <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-300">
+                  {displayAudit.executiveSummary}
+                </p>
+              )}
+            </div>
+            {displayAudit && (
+              <div className="flex min-w-28 flex-col justify-center rounded-lg border border-slate-800 bg-slate-900/50 px-4 py-3 text-center">
+                <span className="font-mono text-3xl font-semibold tabular-nums text-slate-100">
+                  {displayAudit.overallScore}
+                </span>
+                <span className="mt-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                  Readiness /100
+                </span>
               </div>
-              <div className="h-2 overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className="h-full rounded-full bg-emerald-400"
-                  style={{ width: `${Math.max(0, Math.min(100, audit.overallScore))}%` }}
-                />
+            )}
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
+            <span className="rounded-md border border-sky-500/20 bg-sky-500/5 px-2.5 py-1.5 font-mono text-[9px] text-sky-300">
+              {props.strictLocalOnly || !navigator.onLine
+                ? 'Cloud Audit Unavailable · Reconnect to Run'
+                : displayAudit
+                  ? 'Audited via Cloud Gemini 3.8 Flash'
+                  : 'Ready for Cloud Gemini 3.8 Flash'}
+            </span>
+            <button
+              type="button"
+              onClick={() => void generateAudit()}
+              disabled={auditLoading || props.strictLocalOnly || !navigator.onLine}
+              className="btn-primary flex h-10 items-center gap-2 px-4 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {auditLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Cloud className="h-4 w-4" />}
+              {auditLoading ? 'Generating Audit...' : 'Run Deep Rubric Audit'}
+            </button>
+          </div>
+
+          <textarea
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            placeholder="Add judge questions, audience reactions, or session notes..."
+            className="mt-4 min-h-20 w-full resize-y rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-200 outline-none placeholder:text-slate-600 focus:border-slate-500"
+          />
+
+          {auditError && (
+            <div className="mt-3 flex items-start gap-2 rounded-md border border-red-500/25 bg-red-500/5 px-3 py-2 text-xs text-red-300">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              {auditError}
+            </div>
+          )}
+
+          {displayAudit ? (
+            <div className="mt-4 grid gap-3 lg:grid-cols-2">
+              <article className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+                <h3 className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                  Executive Takeaways
+                </h3>
+                <ul className="mt-3 space-y-2">
+                  {displayAudit.strengths.map((item, index) => (
+                    <li key={`${item}-${index}`} className="flex gap-2 text-sm leading-5 text-slate-200">
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                      {item}
+                    </li>
+                  ))}
+                </ul>
+              </article>
+              <article className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
+                <h3 className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                  Priority Actions
+                </h3>
+                <div className="mt-3 space-y-2">
+                  {displayAudit.actionItems.map((item, index) => (
+                    <div key={`${item}-${index}`} className="flex gap-2 rounded-md border border-slate-800 px-3 py-2 text-sm text-slate-200">
+                      <span className="font-mono text-[10px] text-slate-500">{String(index + 1).padStart(2, '0')}</span>
+                      <span>{item}</span>
+                    </div>
+                  ))}
+                </div>
+              </article>
+            </div>
+          ) : (
+            <div className="mt-4 rounded-lg border border-dashed border-slate-800 px-4 py-5 text-center text-sm text-slate-500">
+              Run the audit to build the executive scorecard and action plan.
+            </div>
+          )}
+
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
+            <div>
+              {saveError && <p className="mb-2 text-xs text-red-300">{saveError}</p>}
+              {auditStatus ? (
+                <span className={`inline-flex rounded-md border px-2.5 py-1.5 text-[10px] font-semibold ${auditStatus.style}`}>
+                  {auditStatus.label}
+                </span>
+              ) : (
+                <span className="text-[10px] text-slate-500">Not yet saved</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => void saveSession()}
+              disabled={saveLoading || Boolean(savedRecord)}
+              className="flex h-9 items-center gap-2 rounded-md border border-slate-700 px-3 text-xs font-medium text-slate-300 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {saveLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
+              {savedRecord ? 'Pitch Session Saved' : 'Save Pitch Session'}
+            </button>
+          </div>
+        </section>
+
+        <section className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 sm:p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
+                Offline Q&amp;A Flashcards
+              </p>
+              <h2 className="mt-1 text-xl font-semibold">Judge Rebuttal Drill</h2>
+            </div>
+            <span className="rounded-md border border-emerald-500/20 bg-emerald-500/5 px-2 py-1 font-mono text-[9px] text-emerald-300">
+              100% Local · Nano 4 ($0)
+            </span>
+          </div>
+
+          {selectedCard && (
+            <div className="mt-4">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                  Question {String(drillIndex + 1).padStart(2, '0')} / {String(drillCards.length).padStart(2, '0')}
+                </span>
+                <span className="text-[9px] uppercase tracking-[0.12em] text-slate-500">
+                  {selectedCard.aiGenerated ? 'From Deep Audit' : 'Starter Objection'}
+                </span>
+              </div>
+              <h3 className="mt-4 max-w-3xl text-lg font-semibold leading-7 text-slate-100">
+                {selectedCard.question}
+              </h3>
+              {selectedCard.hint && (
+                <p className="mt-3 text-xs leading-5 text-slate-500">
+                  <strong className="text-slate-300">Hint:</strong> {selectedCard.hint}
+                </p>
+              )}
+
+              <textarea
+                value={drillAnswers[drillIndex] ?? ''}
+                onChange={(event) => setDrillAnswers((current) => ({ ...current, [drillIndex]: event.target.value }))}
+                placeholder="Draft your rebuttal..."
+                className="mt-4 min-h-28 w-full resize-y rounded-lg border border-slate-700 bg-slate-950 px-3 py-3 text-sm leading-6 text-slate-200 outline-none placeholder:text-slate-600 focus:border-slate-500"
+              />
+
+              {drillError && (
+                <div className="mt-3 flex items-start gap-2 text-xs text-red-300">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  {drillError}
+                </div>
+              )}
+              {drillEvaluation && (
+                <div className="mt-3 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-4">
+                  <div className="flex items-center justify-between">
+                    <strong className="font-mono text-lg text-emerald-300 tabular-nums">
+                      {drillEvaluation.score}/100
+                    </strong>
+                    <span className="font-mono text-[9px] text-slate-500">
+                      {drillEvaluation.source} · {Math.round(drillEvaluation.latencyMs)}ms
+                    </span>
+                  </div>
+                  <p className="mt-2 text-sm text-slate-200">
+                    <strong>Feedback:</strong> {drillEvaluation.feedback}
+                  </p>
+                  <p className="mt-2 text-sm text-slate-300">
+                    <strong>Stronger answer:</strong> {drillEvaluation.betterAnswer}
+                  </p>
+                </div>
+              )}
+
+              <div className="mt-4 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrillEvaluation(null)
+                    setDrillError(null)
+                    setDrillIndex((current) => Math.max(0, current - 1))
+                  }}
+                  disabled={drillIndex === 0}
+                  className="grid h-9 w-9 place-items-center rounded-md border border-slate-700 text-slate-400 disabled:opacity-40"
+                  aria-label="Previous question"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void evaluateAnswer()}
+                  disabled={drillLoading}
+                  className="btn-primary flex h-10 items-center gap-2 px-4 text-xs font-semibold disabled:opacity-60"
+                >
+                  {drillLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <LockKeyhole className="h-4 w-4" />}
+                  {drillLoading ? 'Evaluating...' : 'Evaluate Rebuttal Locally'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrillEvaluation(null)
+                    setDrillError(null)
+                    setDrillIndex((current) => Math.min(drillCards.length - 1, current + 1))
+                  }}
+                  disabled={drillIndex === drillCards.length - 1}
+                  className="grid h-9 w-9 place-items-center rounded-md border border-slate-700 text-slate-400 disabled:opacity-40"
+                  aria-label="Next question"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
               </div>
             </div>
           )}
-        </div>
+        </section>
+      </div>
 
-        <textarea
-          value={notes}
-          onChange={(event) => setNotes(event.target.value)}
-          placeholder="Paste additional judge questions, audience reactions, or answers from your pitch session..."
-          className="mt-4 min-h-24 w-full resize-y rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-200 outline-none placeholder:text-slate-600 focus:border-slate-500"
-        />
-
-        {auditError && (
-          <div className="mt-3 flex items-start gap-2 rounded-md border border-red-500/25 bg-red-500/5 px-3 py-2 text-xs text-red-300">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            {auditError}
-          </div>
-        )}
-
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => void generateAudit()}
-            disabled={auditLoading}
-            className="flex h-10 items-center gap-2 rounded-md border border-violet-500/30 bg-violet-500/10 px-4 text-xs font-semibold text-violet-200 hover:border-violet-400/50 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {auditLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Cloud className="h-4 w-4" />}
-            {auditLoading ? 'Generating Audit...' : 'Generate Deep Debrief Audit'}
-          </button>
-        </div>
-
-        {audit ? (
-          <div className="mt-5 grid gap-3 lg:grid-cols-2">
-            <article className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-              <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-400">Executive Summary</h3>
-              <p className="mt-2 text-sm leading-6 text-slate-200">{audit.executiveSummary}</p>
-            </article>
-            <article className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-              <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-400">Key Strengths</h3>
-              <ul className="mt-2 space-y-2 text-sm text-slate-200">
-                {audit.strengths.map((item, index) => (
-                  <li key={`${item}-${index}`} className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />{item}</li>
-                ))}
-              </ul>
-            </article>
-            <article className="rounded-lg border border-slate-800 bg-slate-900/50 p-4 lg:col-span-2">
-              <h3 className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-400">Priority Action Items</h3>
-              <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                {audit.actionItems.map((item, index) => (
-                  <div key={`${item}-${index}`} className="rounded-md border border-slate-800 px-3 py-2 text-sm text-slate-200">{index + 1}. {item}</div>
-                ))}
-              </div>
-            </article>
-          </div>
-        ) : (
-          <div className="mt-5 rounded-lg border border-dashed border-slate-800 px-4 py-6 text-center text-sm text-slate-500">
-            Generate an audit to see the readiness score, executive summary, strengths, and priority actions.
-          </div>
-        )}
-
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
-          <div>
-            {saveError && <p className="mb-2 text-xs text-red-300">{saveError}</p>}
-            {auditStatus ? (
-              <span className={`inline-flex rounded-md border px-2.5 py-1.5 text-xs font-semibold ${auditStatus.style}`}>
-                {auditStatus.label}
-              </span>
-            ) : (
-              <span className="text-xs text-slate-500">Not yet saved</span>
-            )}
+      <aside className={`${archiveCollapsed ? 'xl:w-12 xl:px-1.5' : ''} rounded-xl border border-slate-800 bg-slate-950/40 p-3 xl:sticky xl:top-[96px] xl:max-h-[calc(100vh-112px)] xl:overflow-y-auto`}>
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div className={archiveCollapsed ? 'hidden' : ''}>
+            <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+              Session Archive
+            </p>
+            <h2 className="mt-1 text-sm font-semibold">
+              {user ? 'Your Sessions' : 'Guest Sessions'}
+            </h2>
           </div>
           <button
             type="button"
-            onClick={() => void saveSession()}
-            disabled={saveLoading || Boolean(savedRecord)}
-            className="flex h-10 items-center gap-2 rounded-md border border-sky-500/30 bg-sky-500/10 px-4 text-xs font-semibold text-sky-200 hover:border-sky-400/50 disabled:cursor-not-allowed disabled:opacity-60"
+            onClick={() => setArchiveCollapsed((current) => !current)}
+            className="grid h-7 w-7 place-items-center rounded-md border border-slate-700 text-slate-500 hover:text-slate-200"
+            aria-label="Collapse session archive"
           >
-            {saveLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Archive className="h-4 w-4" />}
-            {savedRecord ? 'Pitch Session Saved' : 'Save Pitch Session'}
+            <ChevronRight className={`h-3.5 w-3.5 ${archiveCollapsed ? '' : 'rotate-180'}`} />
           </button>
         </div>
-      </section>
 
-      <section className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 sm:p-5">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Offline-First Q&amp;A Practice</p>
-            <h2 className="mt-1 text-xl font-semibold">Flashcard Drills</h2>
+        {!navigator.onLine && (
+          <div className="mt-3 flex items-center gap-2 rounded-md border border-amber-500/20 bg-amber-500/5 px-2 py-2 text-[10px] text-amber-300">
+            <WifiOff className="h-3.5 w-3.5" />
+            Offline cache active
           </div>
-          <span className="rounded-md border border-slate-700 px-2 py-1 text-[10px] text-slate-400">{drillIndex + 1} / {drillCards.length}</span>
-        </div>
+        )}
 
-        {selectedCard && (
-          <div className="mt-4">
-            <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className={`rounded border px-2 py-1 text-[10px] font-semibold ${selectedCard.aiGenerated ? 'border-violet-500/30 text-violet-300' : 'border-slate-700 text-slate-400'}`}>
-                  {selectedCard.aiGenerated ? 'From Deep Audit' : 'Starter Question'}
-                </span>
-                {props.strictLocalOnly && <span className="flex items-center gap-1 text-[10px] text-amber-300"><LockKeyhole className="h-3 w-3" /> Strict local</span>}
-              </div>
-              <h3 className="mt-3 text-base font-semibold leading-6 text-slate-100">{selectedCard.question}</h3>
-              {selectedCard.hint && <p className="mt-3 text-sm text-slate-400"><strong className="text-slate-300">Hint:</strong> {selectedCard.hint}</p>}
-              {selectedCard.idealStructure && <p className="mt-2 text-sm text-slate-400"><strong className="text-slate-300">Ideal structure:</strong> {selectedCard.idealStructure}</p>}
-            </div>
+        {historyLoading && (
+          <p className="mt-4 text-xs text-slate-500">Loading archive...</p>
+        )}
+        {historyError && (
+          <p className="mt-4 text-xs text-red-300">{historyError}</p>
+        )}
+        {!historyLoading && history.length === 0 && (
+          <p className="mt-4 rounded-lg border border-dashed border-slate-800 py-8 text-center text-xs text-slate-500">
+            No saved sessions.
+          </p>
+        )}
 
-            <textarea
-              value={drillAnswers[drillIndex] ?? ''}
-              onChange={(event) => setDrillAnswers((current) => ({ ...current, [drillIndex]: event.target.value }))}
-              placeholder="Draft a concise answer..."
-              className="mt-3 min-h-28 w-full resize-y rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-200 outline-none placeholder:text-slate-600 focus:border-slate-500"
-            />
-
-            {drillError && <div className="mt-3 flex items-start gap-2 text-xs text-red-300"><AlertCircle className="h-4 w-4 shrink-0" />{drillError}</div>}
-
-            {drillEvaluation && (
-              <div className="mt-3 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <strong className="text-lg text-emerald-300">{drillEvaluation.score}/100</strong>
-                  <span className="text-[10px] uppercase tracking-[0.12em] text-slate-400">
-                    {drillEvaluation.source} · {drillEvaluation.modelUsed} · {Math.round(drillEvaluation.latencyMs)} ms
+        <div className="mt-3 space-y-2">
+          {history.map((record) => {
+            const status = syncLabel(record.syncedStatus)
+            const active = selectedHistory?.id === record.id
+            return (
+              <button
+                key={record.id}
+                type="button"
+                onClick={() => setSelectedHistory(record)}
+                className={`w-full rounded-lg border px-3 py-3 text-left ${
+                  active
+                    ? 'border-sky-400/40 bg-sky-500/5'
+                    : 'border-slate-800 bg-slate-900/40 hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="rounded border border-slate-700 px-1.5 py-0.5 text-[8px] text-slate-400">
+                    {personaLabel(record.persona)}
                   </span>
-                </div>
-                <p className="mt-2 text-sm text-slate-200"><strong>Feedback:</strong> {drillEvaluation.feedback}</p>
-                <p className="mt-2 text-sm text-slate-300"><strong>Stronger answer:</strong> {drillEvaluation.betterAnswer}</p>
-              </div>
-            )}
-
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setDrillEvaluation(null)
-                  setDrillError(null)
-                  setDrillIndex((current) => Math.max(0, current - 1))
-                }}
-                disabled={drillIndex === 0}
-                className="flex h-9 items-center gap-1 rounded-md border border-slate-700 px-3 text-xs text-slate-300 disabled:opacity-40"
-              >
-                <ChevronLeft className="h-4 w-4" /> Previous
-              </button>
-              <button
-                type="button"
-                onClick={() => void evaluateAnswer()}
-                disabled={drillLoading}
-                className="flex h-10 items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-4 text-xs font-semibold text-emerald-200 disabled:opacity-60"
-              >
-                {drillLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <LockKeyhole className="h-4 w-4" />}
-                {drillLoading ? 'Evaluating...' : 'Evaluate Answer Locally ($0)'}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDrillEvaluation(null)
-                  setDrillError(null)
-                  setDrillIndex((current) => Math.min(drillCards.length - 1, current + 1))
-                }}
-                disabled={drillIndex === drillCards.length - 1}
-                className="flex h-9 items-center gap-1 rounded-md border border-slate-700 px-3 text-xs text-slate-300 disabled:opacity-40"
-              >
-                Next <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
-
-      <section className="rounded-xl border border-slate-800 bg-slate-950/40 p-4 sm:p-5">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Saved Pitch History</p>
-            <h2 className="mt-1 text-xl font-semibold">{user ? 'Your sessions' : 'Guest sessions'}</h2>
-          </div>
-          {!navigator.onLine && <span className="flex items-center gap-1 text-xs text-amber-300"><WifiOff className="h-4 w-4" /> Offline</span>}
-        </div>
-
-        {selectedHistory ? (
-          <div className="mt-4">
-            <button type="button" onClick={() => setSelectedHistory(null)} className="mb-3 text-xs text-sky-300">← Return to current history</button>
-            <article className="rounded-lg border border-slate-800 bg-slate-900/50 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="rounded border border-slate-700 px-2 py-1 text-[10px] text-slate-300">{personaLabel(selectedHistory.persona)}</span>
-                <span className="text-xs text-slate-500">{formatTimestamp(selectedHistory.createdAt)}</span>
-              </div>
-              {selectedHistory.debrief ? (
-                <div className="mt-3">
-                  <strong className="text-lg text-slate-100">{selectedHistory.debrief.overallScore}/100 readiness</strong>
-                  <p className="mt-2 text-sm leading-6 text-slate-300">{selectedHistory.debrief.executiveSummary}</p>
-                </div>
-              ) : <p className="mt-3 text-sm text-slate-500">No completed debrief is stored for this session.</p>}
-              {selectedHistory.finalScores && <p className="mt-3 text-xs text-slate-400">Clarity {selectedHistory.finalScores.clarity} · Confidence {selectedHistory.finalScores.confidence} · Technical depth {selectedHistory.finalScores.technicalDepth} · Persuasion {selectedHistory.finalScores.persuasion}</p>}
-            </article>
-          </div>
-        ) : (
-          <>
-            {historyLoading && <p className="mt-4 text-sm text-slate-500">Loading saved sessions...</p>}
-            {historyError && <p className="mt-4 text-sm text-red-300">{historyError}</p>}
-            {!historyLoading && history.length === 0 && <p className="mt-4 rounded-lg border border-dashed border-slate-800 py-6 text-center text-sm text-slate-500">No pitch sessions saved yet.</p>}
-            <div className="mt-4 space-y-2">
-              {history.map((record) => {
-                const status = syncLabel(record.syncedStatus)
-                return (
-                  <button
-                    key={record.id}
-                    type="button"
-                    onClick={() => setSelectedHistory(record)}
-                    className="flex w-full items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/40 px-3 py-3 text-left hover:border-slate-700"
-                  >
-                    <span className="rounded border border-slate-700 px-2 py-1 text-[10px] text-slate-300">{personaLabel(record.persona)}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-slate-200">{record.pitchTitle}</span>
-                      <span className="mt-0.5 block text-[10px] text-slate-500">{formatTimestamp(record.createdAt)}</span>
+                  {record.debrief && (
+                    <span className="font-mono text-xs font-semibold tabular-nums text-slate-100">
+                      {record.debrief.overallScore}/100
                     </span>
-                    {record.debrief && <span className="text-sm font-semibold text-slate-200">{record.debrief.overallScore}/100</span>}
-                    <span className={`rounded border px-2 py-1 text-[10px] ${status.style}`}>{status.label}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </>
-        )}
-      </section>
+                  )}
+                </div>
+                <div className="mt-2 truncate text-xs font-medium text-slate-200">
+                  {record.pitchTitle}
+                </div>
+                <div className="mt-1 font-mono text-[8px] text-slate-500">
+                  {formatTimestamp(record.createdAt)}
+                </div>
+                <div
+                  title={
+                    record.syncedStatus === 'pending_sync'
+                      ? 'Pending Sync: will auto-sync when connectivity returns'
+                      : record.syncedStatus === 'cached_offline'
+                        ? 'Cached Offline: available locally'
+                        : 'Synced to Cloud'
+                  }
+                  className={`mt-2 inline-flex items-center gap-1.5 rounded border px-1.5 py-1 text-[8px] ${status.style}`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      record.syncedStatus === 'synced'
+                        ? 'bg-emerald-400'
+                        : 'bg-amber-400'
+                    }`}
+                  />
+                  {status.label}
+                </div>
+              </button>
+            )
+          })}
+        </div>
+      </aside>
     </div>
   )
 }
