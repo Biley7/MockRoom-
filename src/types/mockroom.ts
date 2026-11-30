@@ -101,7 +101,7 @@ export interface PitchSessionRecord {
   liveEvents: LiveFeedbackEvent[]
   finalScores?: LiveScorecard
   debrief?: DebriefAuditResult
-  syncedStatus: 'synced' | 'pending_sync'
+  syncedStatus: 'synced' | 'pending_sync' | 'cached_offline'
 }
 
 export interface HybridResponse<T> {

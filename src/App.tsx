@@ -12,6 +12,7 @@ import TelemetryHUD, {
 } from './components/TelemetryHUD'
 import PrepVault from './components/PrepVault'
 import LivePitchRoom from './components/LivePitchRoom'
+import DebriefStudio from './components/DebriefStudio'
 import { checkLocalNanoStatus } from './lib/hybridAI'
 import type {
   DebriefAuditResult,
@@ -334,17 +335,7 @@ function App() {
             }
           >
             {activeTab === 'debrief' && (
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
-                    Stage placeholder
-                  </p>
-                  <h2 className="mt-1 text-xl font-semibold">
-                    {activeTabDetails.title}
-                  </h2>
-                </div>
-                <Sparkles className="h-5 w-5 text-violet-400" />
-              </div>
+              <></>
             )}
               {activeTab === 'prep' ? (
                 <PrepVault
@@ -399,32 +390,19 @@ function App() {
                   />
                 ) : (
                   <>
-                  <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-400">
-                    This phase provides the shared studio shell. Full workflow tools
-                    for this stage will be added in a later phase.
-                  </p>
-                  <div className="mt-8 grid gap-3 sm:grid-cols-2">
-                    {[
-                      ['Pitch script', session.pitchScript ? 'Present' : 'Not set'],
-                      ['Pitch critique', session.critique ? 'Generated' : 'Not generated'],
-                      ['Live feedback events', String(session.liveEvents.length)],
-                      ['Live scorecard', session.liveScorecard ? 'Present' : 'Not set'],
-                      ['Debrief audit', session.debrief ? 'Generated' : 'Not generated'],
-                      ['Judge persona', selectedPersona.replaceAll('_', ' ')],
-                    ].map(([label, value]) => (
-                      <div
-                        key={label}
-                        className="rounded-lg border border-slate-800 bg-slate-950/50 px-4 py-3"
-                      >
-                        <div className="text-[10px] font-medium uppercase tracking-[0.12em] text-slate-500">
-                          {label}
-                        </div>
-                        <div className="mt-1 text-sm font-medium text-slate-200">
-                          {value}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                  <DebriefStudio
+                    persona={selectedPersona}
+                    scriptText={session.pitchScript}
+                    critiqueResult={session.critique}
+                    liveEvents={session.liveEvents}
+                    liveScores={session.liveScorecard}
+                    debriefResult={session.debrief}
+                    onDebriefComplete={(result) =>
+                      setSession((current) => ({ ...current, debrief: result }))
+                    }
+                    strictLocalOnly={strictLocalOnly}
+                    onRecordTelemetry={recordTelemetry}
+                  />
                   </>
                 )
               )}
