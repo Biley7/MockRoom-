@@ -23,6 +23,10 @@ export interface TelemetryEntry {
   latencyMs: number
   executionMode: HybridExecutionMode
   success: boolean
+  /** Optional UI-only event label; never represents an inference result. */
+  operationLabel?: string
+  /** Marks a UI integration ping so it cannot be counted as a cloud saving. */
+  uiTest?: boolean
 }
 
 export interface TelemetryState {

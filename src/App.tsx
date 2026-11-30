@@ -1,587 +1,388 @@
-import { useEffect, useState } from 'react'
-import { onAuthStateChanged, type User } from 'firebase/auth'
-import type { PitchCritiqueResult, HybridResponse } from './types/mockroom'
+import { useCallback, useEffect, useState } from 'react'
 import {
-  checkLocalNanoStatus,
-  runHybridCritique,
-} from './lib/hybridAI'
-import {
-  appCheck,
-  appCheckDebugTokenConfigured,
-  auth,
-  coreConfigComplete,
-  firebaseApp,
-  firebaseDiagnostics,
-  firestore,
-  loadRemoteModelConfig,
-  missingEnvKeys,
-  signInAsGuest,
-  signInWithGoogle,
-  signOutUser,
-  type RemoteModelConfig,
-} from './lib/firebase'
+  Activity,
+  ChevronRight,
+  Mic,
+  ShieldCheck,
+  Sparkles,
+  TestTube2,
+  UserRound,
+} from 'lucide-react'
+import TelemetryHUD, {
+  type NanoReadiness,
+} from './components/TelemetryHUD'
+import { checkLocalNanoStatus } from './lib/hybridAI'
+import type {
+  DebriefAuditResult,
+  JudgePersona,
+  LiveFeedbackEvent,
+  LiveScorecard,
+  PitchCritiqueResult,
+  TelemetryEntry,
+  TelemetryState,
+} from './types/mockroom'
 
-type AuthStatus = 'loading' | 'signed-out' | 'anonymous' | 'google'
+type ActiveTab = 'prep' | 'live' | 'debrief'
 
-function statusClass(state: 'success' | 'warning' | 'error' | 'neutral') {
-  const classes = {
-    success: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300',
-    warning: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
-    error: 'border-red-500/30 bg-red-500/10 text-red-300',
-    neutral: 'border-slate-700 bg-slate-800/60 text-slate-300',
-  }
-  return classes[state]
+interface SessionState {
+  pitchScript: string
+  critique: PitchCritiqueResult | null
+  liveEvents: LiveFeedbackEvent[]
+  liveScorecard: LiveScorecard | null
+  debrief: DebriefAuditResult | null
 }
 
-function StatusRow({
-  label,
-  value,
-  state,
-}: {
-  label: string
-  value: string
-  state: 'success' | 'warning' | 'error' | 'neutral'
-}) {
-  return (
-    <div className="flex items-start justify-between gap-4 border-b border-slate-800 py-3 last:border-0">
-      <span className="text-sm text-slate-400">{label}</span>
-      <span
-        className={`max-w-[65%] rounded-md border px-2.5 py-1 text-right text-xs font-medium ${statusClass(state)}`}
-      >
-        {value}
-      </span>
-    </div>
-  )
+const TABS: {
+  id: ActiveTab
+  number: string
+  title: string
+  subtitle: string
+  icon: typeof ShieldCheck
+}[] = [
+  {
+    id: 'prep',
+    number: '01',
+    title: 'Private Prep Vault',
+    subtitle: 'Local',
+    icon: ShieldCheck,
+  },
+  {
+    id: 'live',
+    number: '02',
+    title: 'Live Pitch Room',
+    subtitle: 'Voice + Cam',
+    icon: Mic,
+  },
+  {
+    id: 'debrief',
+    number: '03',
+    title: 'Deep Debrief & Drills',
+    subtitle: 'Cloud + Sync',
+    icon: Sparkles,
+  },
+]
+
+const PERSONAS: { id: JudgePersona; label: string }[] = [
+  { id: 'yc_partner', label: 'YC Partner' },
+  { id: 'hackathon_judge', label: 'Hackathon Judge' },
+  { id: 'faang_interviewer', label: 'FAANG Interviewer' },
+]
+
+function uniqueId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID()
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
 function App() {
-  const [user, setUser] = useState<User | null>(null)
-  const [authStatus, setAuthStatus] = useState<AuthStatus>(
-    auth ? 'loading' : 'signed-out',
+  const [activeTab, setActiveTab] = useState<ActiveTab>('prep')
+  const [selectedPersona, setSelectedPersona] =
+    useState<JudgePersona>('yc_partner')
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
   )
-  const [authLoading, setAuthLoading] = useState(false)
-  const [authError, setAuthError] = useState<string | null>(
-    auth
-      ? null
-      : 'Authentication unavailable: Firebase Auth is not initialized.',
-  )
-  const [remoteConfig, setRemoteConfig] = useState<RemoteModelConfig | null>(
-    null,
-  )
-  const [remoteLoading, setRemoteLoading] = useState(true)
-  const [localNanoStatus, setLocalNanoStatus] =
-    useState<'available' | 'downloading' | 'unavailable' | 'checking'>(
-      'checking',
-    )
-  const [critiqueLoading, setCritiqueLoading] = useState(false)
-  const [critiqueError, setCritiqueError] = useState<string | null>(null)
-  const [critiqueResult, setCritiqueResult] =
-    useState<HybridResponse<PitchCritiqueResult> | null>(null)
+  const [simulatedOffline, setSimulatedOffline] = useState(false)
+  const strictLocalOnly = simulatedOffline || !isOnline
+  const [nanoReadiness, setNanoReadiness] =
+    useState<NanoReadiness>('checking')
+  const [session] = useState<SessionState>({
+    pitchScript: '',
+    critique: null,
+    liveEvents: [],
+    liveScorecard: null,
+    debrief: null,
+  })
+  const [telemetry, setTelemetry] = useState<TelemetryState>({
+    isOnline:
+      typeof navigator === 'undefined' ? true : navigator.onLine,
+    simulatedOffline: false,
+    lastInferenceSource: 'UNKNOWN',
+    lastModelUsed: null,
+    lastLatencyMs: null,
+    localCallsSavedCount: 0,
+    cloudCallsCount: 0,
+    history: [],
+  })
 
   useEffect(() => {
-    if (!auth) {
-      return
+    const handleOnline = () => {
+      setIsOnline(true)
+      setTelemetry((current) => ({ ...current, isOnline: true }))
     }
-
-    const unsubscribe = onAuthStateChanged(
-      auth,
-      (nextUser) => {
-        setUser(nextUser)
-        if (!nextUser) {
-          setAuthStatus('signed-out')
-        } else if (nextUser.isAnonymous) {
-          setAuthStatus('anonymous')
-        } else {
-          setAuthStatus('google')
-        }
-      },
-      (error) => {
-        setAuthStatus('signed-out')
-        setAuthError(
-          error instanceof Error
-            ? `Authentication state error: ${error.message}`
-            : 'Authentication state could not be observed.',
-        )
-      },
-    )
-
-    return unsubscribe
-  }, [])
-
-  useEffect(() => {
-    let mounted = true
-    void loadRemoteModelConfig()
-      .then((config) => {
-        if (mounted) setRemoteConfig(config)
-      })
-      .finally(() => {
-        if (mounted) setRemoteLoading(false)
-      })
+    const handleOffline = () => {
+      setIsOnline(false)
+      setTelemetry((current) => ({ ...current, isOnline: false }))
+    }
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
     return () => {
-      mounted = false
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
     }
   }, [])
 
-  useEffect(() => {
-    let mounted = true
-    void checkLocalNanoStatus()
-      .then((status) => {
-        if (mounted) setLocalNanoStatus(status)
-      })
-      .catch(() => {
-        if (mounted) setLocalNanoStatus('unavailable')
-      })
-    return () => {
-      mounted = false
-    }
-  }, [])
-
-  const runSampleCritique = async () => {
-    setCritiqueLoading(true)
-    setCritiqueError(null)
-    setCritiqueResult(null)
+  const refreshNano = useCallback(async () => {
     try {
-      const result = await runHybridCritique({
-        scriptText:
-          'Our platform helps neighborhood teams coordinate shared resources and complete more local projects. We use a simple mobile workflow to match available tools, people, and tasks, starting with community repair programs.',
-        persona: 'yc_partner',
-        strictLocalOnly: false,
-      })
-      setCritiqueResult(result)
-    } catch (error) {
-      setCritiqueError(
-        error instanceof Error
-          ? error.message
-          : 'The hybrid critique request failed.',
-      )
-    } finally {
-      setCritiqueLoading(false)
+      const status = await checkLocalNanoStatus()
+      setNanoReadiness(status)
+    } catch {
+      setNanoReadiness('unavailable')
     }
+  }, [])
+
+  useEffect(() => {
+    void refreshNano()
+  }, [refreshNano])
+
+  const recordTelemetry = useCallback((entry: TelemetryEntry) => {
+    setTelemetry((current) => {
+      const alreadyRecorded = current.history.some(
+        (item) => item.id === entry.id,
+      )
+      if (alreadyRecorded) return current
+
+      const history = [entry, ...current.history].slice(0, 100)
+      const isSuccessfulLocal =
+        !entry.uiTest &&
+        entry.success &&
+        entry.inferenceSource === 'ON_DEVICE'
+      const isSuccessfulCloud =
+        !entry.uiTest &&
+        entry.success &&
+        entry.inferenceSource === 'IN_CLOUD'
+
+      return {
+        ...current,
+        lastInferenceSource: entry.uiTest
+          ? 'UNKNOWN'
+          : entry.inferenceSource,
+        lastModelUsed: entry.uiTest
+          ? null
+          : entry.modelUsed && entry.modelUsed !== 'unknown'
+            ? entry.modelUsed
+            : null,
+        lastLatencyMs: entry.latencyMs,
+        localCallsSavedCount:
+          current.localCallsSavedCount + (isSuccessfulLocal ? 1 : 0),
+        cloudCallsCount:
+          current.cloudCallsCount + (isSuccessfulCloud ? 1 : 0),
+        history,
+      }
+    })
+  }, [])
+
+  const sendTelemetryPing = () => {
+    recordTelemetry({
+      id: uniqueId('ui-test'),
+      timestamp: Date.now(),
+      inferenceSource: 'UNKNOWN',
+      modelUsed: '',
+      latencyMs: 0,
+      executionMode: 'PREFER_ON_DEVICE',
+      success: true,
+      operationLabel: 'UI/test telemetry ping',
+      uiTest: true,
+    })
   }
 
-  const runAuthAction = async (action: () => Promise<unknown>) => {
-    setAuthLoading(true)
-    setAuthError(null)
-    try {
-      await action()
-    } catch (error) {
-      setAuthError(
-        error instanceof Error
-          ? error.message
-          : 'Authentication action failed.',
-      )
-    } finally {
-      setAuthLoading(false)
-    }
+  const toggleOffline = () => {
+    setSimulatedOffline((current) => {
+      const next = !current
+      setTelemetry((telemetryCurrent) => ({
+        ...telemetryCurrent,
+        simulatedOffline: next,
+      }))
+      return next
+    })
   }
 
-  const authLabel =
-    authStatus === 'loading'
-      ? 'Loading authentication state'
-      : authStatus === 'signed-out'
-        ? 'Signed out'
-        : authStatus === 'anonymous'
-          ? 'Signed in anonymously'
-          : 'Signed in with Google'
-
-  const firestoreMode = firestore.initialized
-    ? firestore.mode === 'persistent'
-      ? 'Persistent local cache initialized'
-      : 'Fallback client initialized'
-    : 'Unavailable'
-
-  const appCheckLabel = appCheck.initialized
-    ? 'Initialization attempted successfully'
-    : 'Unavailable or failed'
-
-  const aiLabel = firebaseDiagnostics.aiInitialized
-    ? 'GoogleAIBackend client initialized'
-    : 'Unavailable'
-
-  const serviceCount = [
-    firebaseDiagnostics.appInitialized,
-    appCheck.initialized,
-    auth !== null,
-    firestore.initialized,
-    firebaseDiagnostics.aiInitialized,
-  ].filter(Boolean).length
+  const activeTabDetails = TABS.find((tab) => tab.id === activeTab)!
 
   return (
-    <main className="min-h-screen bg-slate-950 px-4 py-8 text-slate-100 sm:px-6 sm:py-12">
-      <div className="mx-auto w-full max-w-3xl">
-        <header className="mb-6">
-          <p className="text-xs font-semibold uppercase tracking-[0.24em] text-sky-400">
-            MockRoom AI
-          </p>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">
-            Phase 2 Diagnostic Smoke Card
-          </h1>
-        </header>
+    <div className="min-h-screen bg-slate-950 text-slate-100">
+      <TelemetryHUD
+        isOnline={isOnline}
+        simulatedOffline={simulatedOffline}
+        strictLocalOnly={strictLocalOnly}
+        onToggleOffline={toggleOffline}
+        telemetry={telemetry}
+        nanoReadiness={nanoReadiness}
+        onRefreshNano={() => void refreshNano()}
+      />
 
-        <section className="overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow-xl">
-          <div className="grid divide-y divide-slate-800 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
-            <div className="p-5 sm:p-6">
-              <h2 className="text-sm font-semibold text-slate-100">
-                A. Environment Configuration
-              </h2>
-              <div className="mt-2">
-                <StatusRow
-                  label="Core Firebase keys"
-                  value={
-                    coreConfigComplete
-                      ? 'All six core keys present'
-                      : 'Incomplete configuration'
-                  }
-                  state={coreConfigComplete ? 'success' : 'error'}
-                />
-                {missingEnvKeys.length > 0 && (
-                  <div className="py-3">
-                    <p className="text-xs text-slate-400">Missing key names</p>
-                    <ul className="mt-2 space-y-1">
-                      {missingEnvKeys.map((key) => (
-                        <li
-                          key={key}
-                          className="rounded border border-red-500/20 bg-red-500/5 px-2 py-1 font-mono text-xs text-red-300"
-                        >
-                          {key}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                <StatusRow
-                  label="App Check debug token"
-                  value={
-                    appCheckDebugTokenConfigured
-                      ? 'Configured'
-                      : 'Not configured'
-                  }
-                  state={
-                    appCheckDebugTokenConfigured ? 'success' : 'warning'
-                  }
-                />
-              </div>
-
-              <h2 className="mt-6 text-sm font-semibold text-slate-100">
-                B. Firebase App Check
-              </h2>
-              <div className="mt-2">
-                <StatusRow
-                  label="Initialization"
-                  value={appCheckLabel}
-                  state={appCheck.initialized ? 'success' : 'error'}
-                />
-                <StatusRow
-                  label="Development debug token"
-                  value={
-                    appCheckDebugTokenConfigured
-                      ? 'Configured before initialization'
-                      : 'Not configured'
-                  }
-                  state={
-                    appCheckDebugTokenConfigured ? 'success' : 'warning'
-                  }
-                />
-                <StatusRow
-                  label="Token verification"
-                  value="Not verified by this screen"
-                  state="neutral"
-                />
-                {appCheck.error && (
-                  <p className="mt-3 rounded-md border border-red-500/20 bg-red-500/5 p-3 text-xs text-red-300">
-                    {appCheck.error}
-                  </p>
-                )}
-              </div>
-
-              <h2 className="mt-6 text-sm font-semibold text-slate-100">
-                C. Authentication
-              </h2>
-              <div className="mt-2">
-                <StatusRow
-                  label="Current state"
-                  value={authLabel}
-                  state={
-                    authStatus === 'google'
-                      ? 'success'
-                      : authStatus === 'anonymous'
-                        ? 'warning'
-                        : authStatus === 'loading'
-                          ? 'neutral'
-                          : 'neutral'
-                  }
-                />
-                {user && (
-                  <StatusRow
-                    label="Identity category"
-                    value={
-                      user.isAnonymous
-                        ? 'Anonymous guest'
-                        : 'Google-authenticated'
-                    }
-                    state={user.isAnonymous ? 'warning' : 'success'}
-                  />
-                )}
-                <div className="mt-4 grid gap-2 sm:grid-cols-3">
-                  <button
-                    type="button"
-                    disabled={authLoading || authStatus !== 'signed-out'}
-                    onClick={() => void runAuthAction(signInAsGuest)}
-                    className="rounded-md border border-slate-700 px-3 py-2 text-sm font-medium hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    Continue as Guest
-                  </button>
-                  <button
-                    type="button"
-                    disabled={authLoading || authStatus !== 'signed-out'}
-                    onClick={() => void runAuthAction(signInWithGoogle)}
-                    className="rounded-md bg-sky-600 px-3 py-2 text-sm font-medium hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    Sign in with Google
-                  </button>
-                  <button
-                    type="button"
-                    disabled={authLoading || authStatus === 'signed-out'}
-                    onClick={() => void runAuthAction(signOutUser)}
-                    className="rounded-md border border-slate-700 px-3 py-2 text-sm font-medium hover:border-slate-500 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    Sign Out
-                  </button>
-                </div>
-                {authLoading && (
-                  <p className="mt-3 text-xs text-sky-300">
-                    Authentication in progress…
-                  </p>
-                )}
-                {authError && (
-                  <p className="mt-3 rounded-md border border-red-500/20 bg-red-500/5 p-3 text-xs text-red-300">
-                    {authError}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="p-5 sm:p-6">
-              <h2 className="text-sm font-semibold text-slate-100">
-                D. Cloud Firestore
-              </h2>
-              <div className="mt-2">
-                <StatusRow
-                  label="Client status"
-                  value={firestore.initialized ? 'Initialized' : 'Unavailable'}
-                  state={firestore.initialized ? 'success' : 'error'}
-                />
-                <StatusRow
-                  label="Local cache"
-                  value={firestoreMode}
-                  state={
-                    firestore.mode === 'persistent'
-                      ? 'success'
-                      : firestore.mode === 'fallback'
-                        ? 'warning'
-                        : 'error'
-                  }
-                />
-                <StatusRow
-                  label="Network connectivity"
-                  value="Not verified"
-                  state="neutral"
-                />
-                {firestore.error && (
-                  <p className="mt-3 rounded-md border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-300">
-                    {firestore.error}
-                  </p>
-                )}
-              </div>
-
-              <h2 className="mt-6 text-sm font-semibold text-slate-100">
-                E. Remote Config
-              </h2>
-              <div className="mt-2">
-                {remoteLoading ? (
-                  <StatusRow
-                    label="Resolution"
-                    value="Loading configuration…"
-                    state="neutral"
-                  />
-                ) : remoteConfig ? (
-                  <>
-                    <StatusRow
-                      label="Cloud fallback model"
-                      value={remoteConfig.cloudFallbackModel}
-                      state="neutral"
-                    />
-                    <StatusRow
-                      label="Deep audit model"
-                      value={remoteConfig.deepAuditModel}
-                      state="neutral"
-                    />
-                    <StatusRow
-                      label="Source"
-                      value={
-                        remoteConfig.source === 'fetched'
-                          ? 'Fetched Remote Config'
-                          : 'Local defaults'
-                      }
-                      state={
-                        remoteConfig.source === 'fetched'
-                          ? 'success'
-                          : 'warning'
-                      }
-                    />
-                  </>
+      <nav
+        aria-label="Studio stages"
+        className="border-b border-slate-800 bg-slate-950/95"
+      >
+        <div className="mx-auto grid max-w-[1600px] grid-cols-1 md:grid-cols-3">
+          {TABS.map((tab) => {
+            const Icon = tab.icon
+            const active = tab.id === activeTab
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setActiveTab(tab.id)}
+                className={`flex min-h-16 items-center gap-3 border-b px-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-400 md:border-b-0 md:border-r md:border-slate-800 ${
+                  active
+                    ? 'bg-slate-900 text-slate-100'
+                    : 'text-slate-400 hover:bg-slate-900/50 hover:text-slate-200'
+                }`}
+              >
+                <span
+                  className={`grid h-9 w-9 shrink-0 place-items-center rounded-md border text-xs font-semibold ${
+                    active
+                      ? 'border-emerald-400/40 bg-emerald-400/10 text-emerald-300'
+                      : 'border-slate-700 bg-slate-900 text-slate-500'
+                  }`}
+                >
+                  {tab.number}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">
+                    {tab.title}
+                  </span>
+                  <span className="mt-0.5 block text-[10px] uppercase tracking-[0.16em] text-slate-500">
+                    {tab.subtitle}
+                  </span>
+                </span>
+                {active ? (
+                  <Icon className="h-4 w-4 text-emerald-400" />
                 ) : (
-                  <StatusRow
-                    label="Resolution"
-                    value="Unavailable"
-                    state="error"
-                  />
+                  <ChevronRight className="h-4 w-4 text-slate-700" />
                 )}
-              </div>
+              </button>
+            )
+          })}
+        </div>
+      </nav>
 
-              <h2 className="mt-6 text-sm font-semibold text-slate-100">
-                F. Firebase AI Logic
-              </h2>
-              <div className="mt-2">
-                <StatusRow
-                  label="Client initialization"
-                  value={aiLabel}
-                  state={
-                    firebaseDiagnostics.aiInitialized ? 'success' : 'error'
-                  }
-                />
-                <StatusRow
-                  label="Inference"
-                  value="Not performed"
-                  state="neutral"
-                />
-                {firebaseDiagnostics.aiError && (
-                  <p className="mt-3 rounded-md border border-red-500/20 bg-red-500/5 p-3 text-xs text-red-300">
-                    {firebaseDiagnostics.aiError}
-                  </p>
-                )}
-              </div>
+      <main className="mx-auto max-w-[1600px] px-3 py-5 sm:px-5 lg:px-6">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
+              Active Studio
+            </div>
+            <h1 className="mt-1 text-lg font-semibold text-slate-100">
+              {activeTabDetails.title}
+            </h1>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-2">
+              <UserRound className="h-4 w-4 text-slate-500" />
+              <span className="text-xs text-slate-500">Persona</span>
+              <select
+                value={selectedPersona}
+                onChange={(event) =>
+                  setSelectedPersona(event.target.value as JudgePersona)
+                }
+                className="border-0 bg-transparent text-xs font-medium text-slate-200 outline-none"
+              >
+                {PERSONAS.map((persona) => (
+                  <option
+                    key={persona.id}
+                    value={persona.id}
+                    className="bg-slate-900"
+                  >
+                    {persona.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={sendTelemetryPing}
+              className="flex h-9 items-center gap-2 rounded-md border border-sky-500/30 bg-sky-500/10 px-3 text-xs font-medium text-sky-200 hover:border-sky-400/50 hover:bg-sky-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            >
+              <TestTube2 className="h-4 w-4" />
+              Test Telemetry Ping
+            </button>
+          </div>
+        </div>
 
-              <h2 className="mt-6 text-sm font-semibold text-slate-100">
-                G. Overall Diagnostic Summary
-              </h2>
-              <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/60 p-4 text-sm text-slate-300">
-                <p>
-                  Core configuration:{' '}
-                  <strong>
-                    {coreConfigComplete ? 'complete' : 'incomplete'}
-                  </strong>
+        {strictLocalOnly && (
+          <div className="mb-4 flex items-center gap-2 rounded-md border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-xs text-amber-300">
+            <ShieldCheck className="h-4 w-4" />
+            Strict local mode is active. Cloud inference is not permitted.
+          </div>
+        )}
+
+        <section className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
+          <div className="min-h-[420px] rounded-xl border border-slate-800 bg-slate-900/60 p-5 sm:p-6">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
+                  Stage placeholder
                 </p>
-                <p className="mt-2">
-                  Firebase services initialized: <strong>{serviceCount}/5</strong>{' '}
-                  (App, App Check, Auth, Firestore, AI Logic)
-                </p>
-                <p className="mt-2">
-                  Authentication: <strong>{authLabel.toLowerCase()}</strong>
-                </p>
-                <p className="mt-2">
-                  Remote Config:{' '}
-                  <strong>
-                    {remoteLoading
-                      ? 'loading'
-                      : remoteConfig?.source === 'fetched'
-                        ? 'fetched'
-                        : 'using local defaults'}
-                  </strong>
-                </p>
+                <h2 className="mt-1 text-xl font-semibold">
+                  {activeTabDetails.title}
+                </h2>
               </div>
+              {activeTab === 'prep' ? (
+                <ShieldCheck className="h-5 w-5 text-emerald-400" />
+              ) : activeTab === 'live' ? (
+                <Activity className="h-5 w-5 text-sky-400" />
+              ) : (
+                <Sparkles className="h-5 w-5 text-violet-400" />
+              )}
+            </div>
+            <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-400">
+              This phase provides the shared studio shell. Full workflow tools
+              for this stage will be added in a later phase.
+            </p>
+
+            <div className="mt-8 grid gap-3 sm:grid-cols-2">
+              {[
+                ['Pitch script', session.pitchScript ? 'Present' : 'Not set'],
+                ['Pitch critique', session.critique ? 'Generated' : 'Not generated'],
+                ['Live feedback events', String(session.liveEvents.length)],
+                ['Live scorecard', session.liveScorecard ? 'Present' : 'Not set'],
+                ['Debrief audit', session.debrief ? 'Generated' : 'Not generated'],
+                ['Judge persona', selectedPersona.replaceAll('_', ' ')],
+              ].map(([label, value]) => (
+                <div
+                  key={label}
+                  className="rounded-lg border border-slate-800 bg-slate-950/50 px-4 py-3"
+                >
+                  <div className="text-[10px] font-medium uppercase tracking-[0.12em] text-slate-500">
+                    {label}
+                  </div>
+                  <div className="mt-1 text-sm font-medium text-slate-200">
+                    {value}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 
-          {firebaseApp === null && firebaseDiagnostics.appError && (
-            <div className="border-t border-slate-800 px-5 py-4 text-xs text-red-300 sm:px-6">
-              {firebaseDiagnostics.appError}
+          <aside className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+              Session context
             </div>
-          )}
-        </section>
-
-          <section className="mt-6 rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-xl sm:p-6">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-400">
-                Phase 3
-              </p>
-              <h2 className="mt-1 text-lg font-semibold text-slate-100">
-                Hybrid Inference Test
-              </h2>
-            </div>
-
-            <div className="mt-4">
-              <StatusRow
-                label="Chrome on-device AI"
-                value={
-                  localNanoStatus === 'checking'
-                    ? 'Checking availability'
-                    : localNanoStatus === 'available'
-                      ? 'Available'
-                      : localNanoStatus === 'downloading'
-                        ? 'Downloading / downloadable'
-                        : 'Unavailable'
-                }
-                state={
-                  localNanoStatus === 'available'
-                    ? 'success'
-                    : localNanoStatus === 'downloading'
-                      ? 'warning'
-                      : localNanoStatus === 'unavailable'
-                        ? 'error'
-                        : 'neutral'
-                }
-              />
-            </div>
-
-            <button
-              type="button"
-              disabled={critiqueLoading}
-              onClick={() => void runSampleCritique()}
-              className="mt-4 rounded-md bg-sky-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {critiqueLoading
-                ? 'Running sample critique…'
-                : 'Run Sample Hybrid Critique'}
-            </button>
-
-            {critiqueError && (
-              <p className="mt-4 rounded-md border border-red-500/20 bg-red-500/5 p-3 text-xs text-red-300">
-                {critiqueError}
-              </p>
-            )}
-
-            {critiqueResult && (
-              <div className="mt-4 grid gap-3 sm:grid-cols-3">
-                <StatusRow
-                  label="Actual inference source"
-                  value={critiqueResult.inferenceSource}
-                  state={
-                    critiqueResult.inferenceSource === 'ON_DEVICE'
-                      ? 'success'
-                      : critiqueResult.inferenceSource === 'IN_CLOUD'
-                        ? 'warning'
-                        : 'neutral'
-                  }
-                />
-                <StatusRow
-                  label="Latency"
-                  value={`${Math.round(critiqueResult.latencyMs)} ms`}
-                  state="neutral"
-                />
-                <StatusRow
-                  label="Model used"
-                  value={critiqueResult.modelUsed}
-                  state="neutral"
-                />
-                <pre className="sm:col-span-3 max-h-96 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-4 text-xs leading-5 text-slate-300">
-                  {JSON.stringify(critiqueResult.data, null, 2)}
-                </pre>
+            <div className="mt-3 space-y-2 text-xs text-slate-400">
+              <div className="flex justify-between border-b border-slate-800 pb-2">
+                <span>Script</span>
+                <span className="text-slate-200">{session.pitchScript ? 'Ready' : 'Empty'}</span>
               </div>
-            )}
-          </section>
-      </div>
-    </main>
+              <div className="flex justify-between border-b border-slate-800 pb-2">
+                <span>Feedback</span>
+                <span className="text-slate-200">{session.liveEvents.length}</span>
+              </div>
+              <div className="flex justify-between border-b border-slate-800 pb-2">
+                <span>Scorecard</span>
+                <span className="text-slate-200">{session.liveScorecard ? 'Ready' : 'Empty'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Audit</span>
+                <span className="text-slate-200">{session.debrief ? 'Ready' : 'Empty'}</span>
+              </div>
+            </div>
+          </aside>
+        </section>
+      </main>
+    </div>
   )
 }
 
