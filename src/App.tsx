@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Activity,
   ChevronRight,
   Mic,
   ShieldCheck,
@@ -11,6 +10,8 @@ import {
 import TelemetryHUD, {
   type NanoReadiness,
 } from './components/TelemetryHUD'
+import PrepVault from './components/PrepVault'
+import LivePitchRoom from './components/LivePitchRoom'
 import { checkLocalNanoStatus } from './lib/hybridAI'
 import type {
   DebriefAuditResult,
@@ -86,7 +87,7 @@ function App() {
   const strictLocalOnly = simulatedOffline || !isOnline
   const [nanoReadiness, setNanoReadiness] =
     useState<NanoReadiness>('checking')
-  const [session] = useState<SessionState>({
+  const [session, setSession] = useState<SessionState>({
     pitchScript: '',
     critique: null,
     liveEvents: [],
@@ -132,7 +133,10 @@ function App() {
   }, [])
 
   useEffect(() => {
-    void refreshNano()
+    const readinessTimer = window.setTimeout(() => {
+      void refreshNano()
+    }, 0)
+    return () => window.clearTimeout(readinessTimer)
   }, [refreshNano])
 
   const recordTelemetry = useCallback((entry: TelemetryEntry) => {
@@ -144,10 +148,12 @@ function App() {
 
       const history = [entry, ...current.history].slice(0, 100)
       const isSuccessfulLocal =
+        entry.inferenceEvent !== false &&
         !entry.uiTest &&
         entry.success &&
         entry.inferenceSource === 'ON_DEVICE'
       const isSuccessfulCloud =
+        entry.inferenceEvent !== false &&
         !entry.uiTest &&
         entry.success &&
         entry.inferenceSource === 'IN_CLOUD'
@@ -270,27 +276,29 @@ function App() {
             </h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-2">
-              <UserRound className="h-4 w-4 text-slate-500" />
-              <span className="text-xs text-slate-500">Persona</span>
-              <select
-                value={selectedPersona}
-                onChange={(event) =>
-                  setSelectedPersona(event.target.value as JudgePersona)
-                }
-                className="border-0 bg-transparent text-xs font-medium text-slate-200 outline-none"
-              >
-                {PERSONAS.map((persona) => (
-                  <option
-                    key={persona.id}
-                    value={persona.id}
-                    className="bg-slate-900"
-                  >
-                    {persona.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {activeTab !== 'live' && (
+              <label className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-900 px-2.5 py-2">
+                <UserRound className="h-4 w-4 text-slate-500" />
+                <span className="text-xs text-slate-500">Persona</span>
+                <select
+                  value={selectedPersona}
+                  onChange={(event) =>
+                    setSelectedPersona(event.target.value as JudgePersona)
+                  }
+                  className="border-0 bg-transparent text-xs font-medium text-slate-200 outline-none"
+                >
+                  {PERSONAS.map((persona) => (
+                    <option
+                      key={persona.id}
+                      value={persona.id}
+                      className="bg-slate-900"
+                    >
+                      {persona.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <button
               type="button"
               onClick={sendTelemetryPing}
@@ -309,77 +317,144 @@ function App() {
           </div>
         )}
 
-        <section className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
-          <div className="min-h-[420px] rounded-xl border border-slate-800 bg-slate-900/60 p-5 sm:p-6">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
-                  Stage placeholder
-                </p>
-                <h2 className="mt-1 text-xl font-semibold">
-                  {activeTabDetails.title}
-                </h2>
-              </div>
-              {activeTab === 'prep' ? (
-                <ShieldCheck className="h-5 w-5 text-emerald-400" />
-              ) : activeTab === 'live' ? (
-                <Activity className="h-5 w-5 text-sky-400" />
-              ) : (
-                <Sparkles className="h-5 w-5 text-violet-400" />
-              )}
-            </div>
-            <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-400">
-              This phase provides the shared studio shell. Full workflow tools
-              for this stage will be added in a later phase.
-            </p>
-
-            <div className="mt-8 grid gap-3 sm:grid-cols-2">
-              {[
-                ['Pitch script', session.pitchScript ? 'Present' : 'Not set'],
-                ['Pitch critique', session.critique ? 'Generated' : 'Not generated'],
-                ['Live feedback events', String(session.liveEvents.length)],
-                ['Live scorecard', session.liveScorecard ? 'Present' : 'Not set'],
-                ['Debrief audit', session.debrief ? 'Generated' : 'Not generated'],
-                ['Judge persona', selectedPersona.replaceAll('_', ' ')],
-              ].map(([label, value]) => (
-                <div
-                  key={label}
-                  className="rounded-lg border border-slate-800 bg-slate-950/50 px-4 py-3"
-                >
-                  <div className="text-[10px] font-medium uppercase tracking-[0.12em] text-slate-500">
-                    {label}
-                  </div>
-                  <div className="mt-1 text-sm font-medium text-slate-200">
-                    {value}
-                  </div>
+        <section
+          className={
+            activeTab === 'prep'
+              ? 'block'
+              : activeTab === 'live'
+                ? 'block'
+                : 'grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px]'
+          }
+        >
+          <div
+            className={
+              activeTab === 'prep'
+                ? 'min-h-[420px]'
+                : 'min-h-[420px] rounded-xl border border-slate-800 bg-slate-900/60 p-5 sm:p-6'
+            }
+          >
+            {activeTab === 'debrief' && (
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
+                    Stage placeholder
+                  </p>
+                  <h2 className="mt-1 text-xl font-semibold">
+                    {activeTabDetails.title}
+                  </h2>
                 </div>
-              ))}
-            </div>
+                <Sparkles className="h-5 w-5 text-violet-400" />
+              </div>
+            )}
+              {activeTab === 'prep' ? (
+                <PrepVault
+                  scriptText={session.pitchScript}
+                  onScriptChange={(value) =>
+                    setSession((current) => ({
+                      ...current,
+                      pitchScript: value,
+                    }))
+                  }
+                  persona={selectedPersona}
+                  onPersonaChange={setSelectedPersona}
+                  strictLocalOnly={strictLocalOnly}
+                  critiqueResult={session.critique}
+                  onCritiqueComplete={(result) =>
+                    setSession((current) => ({
+                      ...current,
+                      critique: result,
+                    }))
+                  }
+                  onRecordTelemetry={recordTelemetry}
+                  onProceedToLive={() => setActiveTab('live')}
+                />
+              ) : (
+                activeTab === 'live' ? (
+                  <LivePitchRoom
+                    persona={selectedPersona}
+                    onPersonaChange={setSelectedPersona}
+                    scriptText={session.pitchScript}
+                    critiqueResult={session.critique}
+                    strictLocalOnly={strictLocalOnly}
+                    liveEvents={session.liveEvents}
+                    onAddLiveEvent={(event) =>
+                      setSession((current) => ({
+                        ...current,
+                        liveEvents: [event, ...current.liveEvents].slice(0, 100),
+                      }))
+                    }
+                    liveScores={session.liveScorecard}
+                    onUpdateLiveScores={(scores) =>
+                      setSession((current) => ({
+                        ...current,
+                        liveScorecard: scores,
+                      }))
+                    }
+                    onRecordTelemetry={recordTelemetry}
+                    onProceedToDebrief={() => setActiveTab('debrief')}
+                    onDisableOfflineSimulation={
+                      simulatedOffline ? toggleOffline : undefined
+                    }
+                    onProceedToPrep={() => setActiveTab('prep')}
+                  />
+                ) : (
+                  <>
+                  <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-400">
+                    This phase provides the shared studio shell. Full workflow tools
+                    for this stage will be added in a later phase.
+                  </p>
+                  <div className="mt-8 grid gap-3 sm:grid-cols-2">
+                    {[
+                      ['Pitch script', session.pitchScript ? 'Present' : 'Not set'],
+                      ['Pitch critique', session.critique ? 'Generated' : 'Not generated'],
+                      ['Live feedback events', String(session.liveEvents.length)],
+                      ['Live scorecard', session.liveScorecard ? 'Present' : 'Not set'],
+                      ['Debrief audit', session.debrief ? 'Generated' : 'Not generated'],
+                      ['Judge persona', selectedPersona.replaceAll('_', ' ')],
+                    ].map(([label, value]) => (
+                      <div
+                        key={label}
+                        className="rounded-lg border border-slate-800 bg-slate-950/50 px-4 py-3"
+                      >
+                        <div className="text-[10px] font-medium uppercase tracking-[0.12em] text-slate-500">
+                          {label}
+                        </div>
+                        <div className="mt-1 text-sm font-medium text-slate-200">
+                          {value}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  </>
+                )
+              )}
           </div>
 
-          <aside className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-              Session context
-            </div>
-            <div className="mt-3 space-y-2 text-xs text-slate-400">
-              <div className="flex justify-between border-b border-slate-800 pb-2">
-                <span>Script</span>
-                <span className="text-slate-200">{session.pitchScript ? 'Ready' : 'Empty'}</span>
+          {activeTab === 'debrief' && (
+            <aside className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+                Session context
               </div>
-              <div className="flex justify-between border-b border-slate-800 pb-2">
-                <span>Feedback</span>
-                <span className="text-slate-200">{session.liveEvents.length}</span>
+              <div className="mt-3 space-y-2 text-xs text-slate-400">
+                <div className="flex justify-between border-b border-slate-800 pb-2">
+                  <span>Script</span>
+                  <span className="text-slate-200">{session.pitchScript ? 'Ready' : 'Empty'}</span>
+                </div>
+                <div className="flex justify-between border-b border-slate-800 pb-2">
+                  <span>Feedback</span>
+                  <span className="text-slate-200">{session.liveEvents.length}</span>
+                </div>
+                <div className="flex justify-between border-b border-slate-800 pb-2">
+                  <span>Scorecard</span>
+                  <span className="text-slate-200">{session.liveScorecard ? 'Ready' : 'Empty'}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Audit</span>
+                  <span className="text-slate-200">{session.debrief ? 'Ready' : 'Empty'}</span>
+                </div>
               </div>
-              <div className="flex justify-between border-b border-slate-800 pb-2">
-                <span>Scorecard</span>
-                <span className="text-slate-200">{session.liveScorecard ? 'Ready' : 'Empty'}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Audit</span>
-                <span className="text-slate-200">{session.debrief ? 'Ready' : 'Empty'}</span>
-              </div>
-            </div>
-          </aside>
+            </aside>
+          )}
         </section>
       </main>
     </div>

@@ -27,6 +27,8 @@ export interface TelemetryEntry {
   operationLabel?: string
   /** Marks a UI integration ping so it cannot be counted as a cloud saving. */
   uiTest?: boolean
+  /** False for lifecycle events that are not a completed inference. */
+  inferenceEvent?: boolean
 }
 
 export interface TelemetryState {
